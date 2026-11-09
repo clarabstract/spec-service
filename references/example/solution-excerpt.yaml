@@ -1,0 +1,116 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/clarabstract/solution-planner/v0.2/references/solution-spec.schema.json
+format: https://github.com/clarabstract/solution-planner/blob/v0.2/references/solution-spec-format.md
+
+problem: >
+  Staff at a small office book meeting rooms on a whiteboard by the
+  door. Rooms get double-booked, nobody knows which are free, and the
+  list of rooms is out of date. Success means staff hold and confirm
+  a room from chat without clashes, and facilities keep the room list
+  current.
+budget: Half a day of review
+stakes: >
+  A double booking costs a meeting its room; nothing is lost that
+  can't be booked again
+
+components:
+  room-booking-service:
+    kind: service
+    action: build
+    purpose: Keeps bookings of the office's meeting rooms
+    owns:
+      - rooms
+      - bookings
+      - no double booking
+      - booking statuses
+      - which callers may manage rooms
+    does-not:
+      - send invitations
+      - decide who may use a room
+      - charge for rooms
+    # The requirement statements. A real solution folder gives them
+    # through scripts/list-requirement-statements.ps1 or .sh; they
+    # are here only because this example has no requirements/ folder.
+    # rooms.unique-code: Each room has a code no other room shares.
+    # rooms.code-format: A room code is its floor and room number
+    #   separated by a dot.
+    # rooms.manage: Facilities staff can add a room, and remove one
+    #   only while it has no booking that hasn't started.
+    # book.no-overlap: No two held or confirmed bookings of the same
+    #   room overlap in time, even when made at the same moment.
+    # book.valid-slot: A booking ends after it starts and lasts at
+    #   most a day.
+    # book.confirm: A held booking can be confirmed; a confirmed or
+    #   cancelled one can't be.
+    # cancel.until-start: A held or confirmed booking can be
+    #   cancelled until it starts; after that nothing can change it.
+    # view.day-plan: Staff can see a room's bookings for a day with
+    #   their statuses.
+    # view.free-rooms: Staff can find the rooms free for a given
+    #   slot.
+    # access.two-roles: Only facilities staff may add or remove
+    #   rooms; any staff may hold, confirm, cancel and view.
+    # integrations.hold-then-plan: A room held in chat shows in that
+    #   day's plan until it is cancelled.
+    requirements:
+      - rooms.unique-code
+      - rooms.code-format
+      - rooms.manage
+      - book.no-overlap
+      - book.valid-slot
+      - book.confirm
+      - cancel.until-start
+      - view.day-plan
+      - view.free-rooms
+      - access.two-roles
+      - integrations.hold-then-plan
+    why-separate: >
+      Holds the bookings both clients share, so it runs on its own
+      and each client calls it
+  booking-skill:
+    kind: skill
+    action: build
+    purpose: Books a room from a request in chat
+    owns: [turning a request into a room and a slot]
+    does-not: [keep bookings, manage rooms]
+    requirements:
+      - integrations.hold-then-plan
+    why-separate: >
+      Judgement logic: reading a request takes a model, and it
+      changes separately from the bookings
+  facilities-ui:
+    kind: ui
+    action: build
+    purpose: Lets facilities staff keep the room list
+    owns: [the screens for adding and removing rooms]
+    does-not: [book rooms, store rooms]
+    requirements:
+      - rooms.manage
+    why-separate: >
+      People use it directly, and facilities don't work in chat
+
+connections:
+  skill-books-rooms:
+    from: booking-skill
+    to: room-booking-service
+    uses:
+      - find a free room
+      - hold a room
+      - confirm a hold
+      - cancel a booking
+      - list a day's bookings
+    contract-owner: room-booking-service
+  facilities-manages-rooms:
+    from: facilities-ui
+    to: room-booking-service
+    uses: [add a room, remove a room]
+    contract-owner: room-booking-service
+
+constraints:
+  two-credentials:
+    statement: >
+      Staff and facilities reach the service with different
+      credentials
+
+no-gos:
+  recurring-bookings:
+    statement: Booking a room on a repeating schedule

@@ -1,0 +1,60 @@
+# Spec service skill
+
+An agent skill that writes the spec of one service from an approved solution spec: one entity spec per entity the service owns, a spec for each custom scalar and each value type, and a GraphQL schema holding the operations, roles and errors. It's the stage after the [solution planner](https://github.com/clarabstract/solution-planner), for components of kind `service`, and handles both `build` and `modify`. See the [entity spec format](references/entity-spec-format.md), the [operation spec format](references/operation-spec-format.md) and the [example](references/example/).
+
+There's no separate service-level file: the service's purpose and boundaries become the schema's description, which later becomes the MCP server's instructions. The schema is meant to be complete enough that a mock built from it can stand in for the service in its callers' tests. The skill specs and stops. It doesn't write tests or code, and it never edits the solution spec.
+
+This is an experiment. The formats may change between versions, and existing specs stay pinned to the version they link to.
+
+## What you get
+
+A `spec/` folder in the service's repo, with:
+
+- `schema.graphql`: the operations, one `Query` or `Mutation` field each, with the service's purpose and boundaries as the `schema` description and the roles that may call each one
+- `framework.graphql`: a copy of the declarations the framework merges into every schema, at the version the schema was written against, so the schema parses on its own
+- `entities/<entity>.yaml`: one file per entity the service owns, with its identity, properties, lifecycles, rules and definitions
+- `scalars/<scalar>.yaml`: one file per custom scalar, with its base type and rules
+- `value-types/<value-type>.yaml`: one file per compound value, such as money or an address, with its parts and the rules that span them
+
+A service with no scalars has no `scalars/` folder, and the same for value types. The agent also writes a `.graphqlrc` in the repo root listing the two GraphQL files, unless one exists, so editors see the schema with the framework declarations merged in.
+
+## Install
+
+Clone it into your agent's skills folder, keeping the folder name `spec-service`, then install the checker's dependencies:
+
+```
+git clone https://github.com/clarabstract/spec-service
+cd spec-service/scripts
+npm ci
+```
+
+Or download `spec-service.zip` or `spec-service.skill` from [Releases](https://github.com/clarabstract/spec-service/releases), whichever your agent takes. They're the same zip, with the `spec-service` folder inside. Run `npm ci` in its `scripts/` folder before the first run.
+
+The skill follows the [Agent Skills format](https://agentskills.io/specification). The format doesn't say where skills live, so check your agent's docs for the folder.
+
+## Needs
+
+- A solution folder written with [solution-planner](https://github.com/clarabstract/solution-planner) v0.2 or later, and whatever that skill's README says it needs; the agent learns how to read the folder from the planner's own files
+- For a property set by AI, or an operation that calls a model itself, an approved model provider spec in the solution folder's `model-providers/`; the skill never writes one
+- Node.js 20 or later, for the checker
+
+## Use
+
+Ask your agent to write the spec for a service in a solution spec, and give it the solution folder and the component key.
+
+- It asks questions one at a time, each with a recommendation, and only when the answer could change the spec. When the stakes are high and an entity's change history or retention would matter, that's one of the questions
+- It asks for the service's `spec/` folder and writes every file as a draft, `schema.draft.graphql` and `<entity>.draft.yaml`, with `framework.graphql` beside them, then summarises for your approval: the operations, the entities, which requirement each operation, rule and transition serves, the checker's output, what was left out and why, and every inference and provisional decision
+- Once you approve, it renames the drafts to their final names, runs the checker again, and reports what the spec doesn't show: each inference with its requirement and a `path:line` citation into the written files
+- You read the schema first, then the entity specs, and start test writing in a new session
+- If speccing shows the solution spec is wrong, because a boundary has to move or the stakes are higher than planned, the agent raises a finding the way the planner's folder says to and stops; the planner revises the plan with you in a new session, and this skill runs again on the revised plan
+- For a component with `action: modify`, it reads the existing `spec/` in full and writes only the files the component's `changes` touches. If `spec/` is tracked by git, it edits them in place so you review the change with `git diff`, asking you first if any of them has uncommitted changes; otherwise it writes them as `.draft.` siblings, with an empty draft marking a file the change removes. It shows the diff per file and whether the change breaks callers, against what the plan says. If it does and the plan said it wouldn't, it stops and sends you back to the planner
+
+`scripts/check-spec.mjs` runs the mechanical checks on the drafts and again on the final files: the schema parses with the framework declarations merged in, every path in it points at a real key of the right kind, every file has only its allowed fields, names don't clash, every operation names its roles and the requirements it serves, every model call names an approved provider, every requirement on the component is served and nothing is unserved, and lines stay within 70 columns. Three checks stay with the agent: that every capability a caller uses exists as an operation, that nothing contradicts `does-not` or a no-go, and that a mock built from the schema could stand in for the service.
+
+## Versions
+
+Each spec links to the tagged version of the formats it was written against, so tags don't move. Changes to a format get a new tag. The checker checks a link's shape, a tag rather than a branch, not that the tag exists.
+
+## License
+
+[MIT](LICENSE)

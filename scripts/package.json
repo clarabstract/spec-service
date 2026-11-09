@@ -1,0 +1,10 @@
+{
+  "name": "spec-service-checker",
+  "private": true,
+  "type": "module",
+  "description": "Checks a service spec folder (entity, scalar and value type YAML plus the GraphQL schema) against the spec-service formats.",
+  "dependencies": {
+    "graphql": "^16.9",
+    "yaml": "^2.6"
+  }
+}
