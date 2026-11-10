@@ -2,19 +2,19 @@
 
 An operation spec is a GraphQL schema holding a service's contract: the operations it offers, the types they take and return, which roles may call each one, and which parts of the entity specs each one acts on. It's named `schema.graphql` and lives in the service's `spec/` folder beside `framework.graphql`, `entities/`, `scalars/` and `value-types/`. There is no separate service-level file: the service's purpose and boundaries are the description of the `schema` definition. If you've found one in a repo, it's the contract a person approved, and a mock built from it can stand in for the service in its callers' tests. While it's still being reviewed it's named `schema.draft.graphql`; the checker checks the draft in place of a final `schema.graphql` beside it, and the draft is renamed once approved.
 
-**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.1/references/operation-spec-format.md`
+**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.2/references/operation-spec-format.md`
 
 **First line of every schema:** a comment naming the version of this reference the schema was written against. Tools read it from the raw file, never from a printed schema, because `printSchema` drops comments.
 
 ```graphql
-# format: https://github.com/clarabstract/spec-service/blob/v0.1/references/operation-spec-format.md
+# format: https://github.com/clarabstract/spec-service/blob/v0.2/references/operation-spec-format.md
 ```
 
-Keep every line within 70 columns, except that URL. When a field's directives don't fit on its line, write them one per line, indented under the field; long argument lists and `@spec` list literals wrap the same way.
+Keep every line within 70 columns, except that URL and a reference too long to fit on a line of its own. When a field's directives don't fit on its line, write them one per line, indented under the field; long argument lists and `@spec` list literals wrap the same way.
 
 The schema is the whole contract: every type an operation returns is in it, every precondition is a declared error, and no behaviour is left to prose. Examples don't go in it; they are the requirements' test cases. Like the entity specs, it holds what was approved and not how it was reached: inferences, alternatives and open points are reviewed when the spec is written and stay in that conversation.
 
-For a complete schema, see [the example](example/spec/schema.graphql). The files it refers to follow the [entity spec format](entity-spec-format.md).
+For a complete schema, see [the example](example/room-booking-service/spec/schema.graphql). The files it refers to follow the [entity spec format](entity-spec-format.md).
 
 ## Framework declarations
 
@@ -60,19 +60,18 @@ Names map mechanically: kebab-case entity, scalar, value type and section keys b
 | `yes-no` | `Boolean` |
 | `date` | `Date` |
 | `date-time` | `DateTime` |
-| `one-of` | `enum <Entity><Property>` with `@spec(path: "<entity>.properties.<p>")`, mirroring `values` |
-| `lifecycles.<l>` | `enum <Entity><Lifecycle>` with `@spec(path: "<entity>.lifecycles.<l>")`, mirroring the states |
-| `<entity>` (a link) | the linked object type |
-| `<scalar>` (an app scalar) | `scalar <Scalar>` with `@spec(path: "<scalar>")`, such as `scalar RoomCode @spec(path: "room-code")` |
-| `<value-type>` (an app value type) | `type <Name>` and `input <Name>Input`, both with `@spec(path: "<value-type>")`, with the parts as fields mapped by this same table: `money` gives `type Money @spec(path: "money")` and `input MoneyInput @spec(path: "money")` |
-| `std.<name>` (a framework scalar or value type) | `scalar <Name>` with `@spec(path: "std.<name>")`, such as `scalar Email @spec(path: "std.email")`; for a value type, `type <Name>` and `input <Name>Input` with the same `@spec`. Declaring it is how the app opts in |
-| `<package>.<name>` (from a shared package) | As `std.<name>`, with `@spec(path: "<package>.<name>")` |
+| `one-of` | `enum <Entity><Property>` with `@spec(path: "entities.<entity>.properties.<p>")`, mirroring `values` |
+| `lifecycles.<l>` | `enum <Entity><Lifecycle>` with `@spec(path: "entities.<entity>.lifecycles.<l>")`, mirroring the states |
+| `entities.<entity>` (a link) | the linked object type |
+| `scalars.<scalar>` (an app scalar) | `scalar <Scalar>` with `@spec(path: "scalars.<scalar>")`, such as `scalar RoomCode @spec(path: "scalars.room-code")` |
+| `value-types.<value-type>` (an app value type) | `type <Name>` and `input <Name>Input`, both with `@spec(path: "value-types.<value-type>")`, with the parts as fields mapped by this same table: `money` gives `type Money @spec(path: "value-types.money")` and `input MoneyInput @spec(path: "value-types.money")` |
+| `<package>:scalars.<name>` or `<package>:value-types.<name>` (of another package) | `scalar <Name>` with the same reference, such as `scalar Email @spec(path: "contact-formats:scalars.email")`; for a value type, `type <Name>` and `input <Name>Input` with the same `@spec`. Declaring it is how the app opts in |
 
-Built-ins get no `@spec`. Each app scalar and value type, and each framework or shared one the service uses, is declared once.
+Built-ins get no `@spec`. Each app scalar and value type, and each one of another package the service uses, is declared once.
 
 **Nullability:** `required: true` gives `!`; a lifecycle-typed field is always `!`; `id: ID!` always; lists are `[T!]!`.
 
-**Object types:** a type exposing an entity carries `@spec(path: "<entity>")` and has `id: ID!`. The rest of what the framework adds to every entity (timestamps, the tenant) isn't declared. A field carries `@spec(path:)` only when its name differs from the property's, or when it exposes a definition or a calculated property.
+**Object types:** a type exposing an entity carries `@spec(path: "entities.<entity>")` and has `id: ID!`. The rest of what the framework adds to every entity (timestamps, the tenant) isn't declared. A field carries `@spec(path:)` only when its name differs from the property's, or when it exposes a definition or a calculated property.
 
 ## Names
 
@@ -101,23 +100,23 @@ Every `Mutation` field also has `@effect(kind:)`. Queries carry no `@effect`.
 - `DESTRUCTIVE`: deletes a record or moves it into a final state.
 - `idempotent: true`: a repeat with the same input returns the same payload and changes nothing further. Write it only when that holds; the default is `false`.
 
-`@spec` isn't repeatable, so there is one per location. Every list-typed `@spec` argument is written as a list literal, even with one item: `serves: ["book.confirm"]`, never `serves: "book.confirm"`, although GraphQL would accept it.
+`@spec` isn't repeatable, so there is one per location. Every list-typed `@spec` argument is written as a list literal, even with one item: `enforces: ["entities.room.identity"]`, never `enforces: "entities.room.identity"`, although GraphQL would accept it.
 
 ### `@spec` arguments
 
-Each argument holds paths into the entity and scalar specs (`booking.rules.no-overlap`, `room.identity`, `room-code`) or requirement keys. Every path is the full form, `room.properties.code`, never `room.code`; the short form exists only inside YAML text, in braces.
+Each argument holds references, written as the [entity spec format](entity-spec-format.md#references) says. The schema is at the top of `spec/`, so a reference into the entity, scalar and value type files starts with its folder (`entities.booking.rules.no-overlap`, `entities.room.identity`, `scalars.room-code`), and one to a requirement starts with the solution's name (`room-booking:requirements.book.confirm`).
 
 | Argument | Holds |
 | --- | --- |
-| `creates` | entity paths the operation brings into existence |
-| `performs` | transition paths it runs |
-| `changes` | property paths it sets |
-| `removes` | entity paths it deletes |
-| `enforces` | rules its write could break, and `<entity>.identity` for uniqueness |
+| `creates` | entities the operation brings into existence |
+| `performs` | transitions it runs |
+| `changes` | properties it sets |
+| `removes` | entities it deletes |
+| `enforces` | rules its write could break, and `entities.<entity>.identity` for uniqueness |
 | `requires` | rules about the record's current state that must already hold |
 | `applies` | definitions a query evaluates |
-| `serves` | requirement keys the operation, type or schema meets |
-| `path` | on a type, enum, scalar, field or argument: the spec key it mirrors or reports |
+| `serves` | requirements the operation, type or schema meets |
+| `path` | on a type, enum, scalar, field or argument: the one spec item it mirrors or reports |
 
 Prose preconditions aren't allowed. A precondition is a from-state of a transition in `performs`, a rule or identity in `enforces`, or a rule in `requires`, and each one maps to one error type in the payload's union. The schema alone then says what can refuse an operation and why. Two transitions with the same from-states still get one error type each, since an error reports one transition. A `Query` field carries none of `creates`, `performs`, `changes`, `removes`, `enforces` or `requires`; a query that would need one is a mutation.
 
@@ -154,7 +153,7 @@ A query that evaluates a definition names it in `applies`. One that doesn't, suc
 
 ## Other directives
 
-- `@calls(provider: "...", sends: [...])` on an operation that calls a model itself. `provider` is a model provider path, as a property set by AI names one in the entity format: the provider's name for one of the solution's own, or `<package>.<name>` for a shared set. `sends` lists the full paths of the properties sent, and the provider must be approved for every one's sensitivity level; a `secret` property is never sent. It's rare: most AI sits in skills, which are callers and aren't checked.
+- `@calls(provider: "...", sends: [...])` on an operation that calls a model itself. `provider` is a reference to a model provider, as a property set by AI names one in the entity format: `room-booking:model-providers.models-eu`. `sends` lists references to the properties sent (`entities.room.properties.name`), and the provider must be approved for every one's sensitivity level; a `secret` property is never sent. It's rare: most AI sits in skills, which are callers and aren't checked.
 - `@emits(events: [...])` only when a requirement needs an event.
 - `@tags(names: [...])` only when the service is big enough to need tool sets.
 - `@deprecated(reason:)` is built into GraphQL and needs no declaration. It marks the old field or operation when a change is made by adding a new one instead of breaking callers.
@@ -163,16 +162,16 @@ Scopes aren't declared: the framework derives read versus write from `Query` ver
 
 ## Example
 
-A fragment of the example schema: the schema definition, the roles, and one mutation with its payload, union and errors. `Query`, `Room`, `Booking`, `RoomCode` and the other operations are in [the full example](example/spec/schema.graphql).
+A fragment of the example schema: the schema definition, the roles, and one mutation with its payload, union and errors. `Query`, `Room`, `Booking`, `RoomCode` and the other operations are in [the full example](example/room-booking-service/spec/schema.graphql).
 
 ```graphql
-# format: https://github.com/clarabstract/spec-service/blob/v0.1/references/operation-spec-format.md
+# format: https://github.com/clarabstract/spec-service/blob/v0.2/references/operation-spec-format.md
 
 """
 Keeps bookings of the office's meeting rooms. It does not send
 invitations, decide who may use a room or charge for rooms.
 """
-schema @spec(serves: ["access.two-roles"]) {
+schema @spec(serves: ["room-booking:requirements.access.two-roles"]) {
   query: Query
   mutation: Mutation
 }
@@ -197,15 +196,15 @@ type Mutation {
     @effect(kind: WRITE)
     @allow(roles: [STAFF])
     @spec(
-      creates: ["booking"]
+      creates: ["entities.booking"]
       enforces: [
-        "booking.rules.no-overlap"
-        "booking.rules.valid-slot"
+        "entities.booking.rules.no-overlap"
+        "entities.booking.rules.valid-slot"
       ]
       serves: [
-        "book.no-overlap"
-        "book.valid-slot"
-        "integrations.hold-then-plan"
+        "room-booking:requirements.book.no-overlap"
+        "room-booking:requirements.book.valid-slot"
+        "room-booking:requirements.integrations.hold-then-plan"
       ]
     )
 }
@@ -219,19 +218,19 @@ union HoldRoomError = NotFound | SlotTaken | InvalidSlot
 
 """A held or confirmed booking of the room overlaps the slot."""
 type SlotTaken implements Error
-  @spec(path: "booking.rules.no-overlap") {
+  @spec(path: "entities.booking.rules.no-overlap") {
   message: String!
   booking: Booking!
 }
 
 """The slot ends before it starts, or lasts more than a day."""
 type InvalidSlot implements Error
-  @spec(path: "booking.rules.valid-slot") {
+  @spec(path: "entities.booking.rules.valid-slot") {
   message: String!
 }
 ```
 
-`NotFound` is the room. `SlotTaken` reports `booking.rules.no-overlap` and carries the booking that overlaps; `InvalidSlot` reports `booking.rules.valid-slot`. Both rules are in `enforces` because the write could break them, and nothing is in `requires` because the operation creates a record rather than changing one. The booking's `holder` has `set-by: system`, so it isn't an argument.
+`NotFound` is the room. `SlotTaken` reports `entities.booking.rules.no-overlap` and carries the booking that overlaps; `InvalidSlot` reports `entities.booking.rules.valid-slot`. Both rules are in `enforces` because the write could break them, and nothing is in `requires` because the operation creates a record rather than changing one. The booking's `holder` has `set-by: system`, so it isn't an argument.
 
 ## Exposure
 
@@ -243,20 +242,20 @@ Status codes aren't spec. How declared errors map to Connect codes is the framew
 
 ## Checks
 
-The checker, `node <skill>/scripts/check-spec.mjs <spec folder> [--solution <solution folder> --component <key>] [--modify]`, runs these on the schema with the framework file merged in. It resolves the solution file and the component before anything else, so a wrong `--component` is an error of its own and doesn't hide the schema's results. When `schema.draft.graphql` is present it's checked in place of `schema.graphql`, findings cite the draft's name, and a closing `Drafts` note lists the draft files present. An approved schema passes all of them:
+The checker, `node <skill>/scripts/check-spec.mjs <spec folder> [--component <reference>] [--modify]`, runs these on the schema with the framework file merged in. `--component` is a reference to the service's component, `<solution>:solution-spec.components.<key>`. It's resolved before anything else, and one that names no component ends the run with exit code 2 and a message of its own. When `schema.draft.graphql` is present it's checked in place of `schema.graphql`, findings cite the draft's name, and a closing `Drafts` note lists the draft files present. An approved schema passes all of them:
 
-- **Findings**, with `--solution`: the solution folder's `findings/` is empty or absent, which is the planner's rule for a usable plan.
+- **Findings**, with `--component`: the solution folder's `findings/` is empty or absent, which is the planner's rule for a usable plan.
 - **Valid GraphQL:** parses and validates with the framework declarations merged in; every union is non-empty; every error union member implements `Error`; one `@spec` per location; `@effect`'s kind is a declared `Effect` value; `@allow`'s roles are declared `Role` values and the list is non-empty.
 - **Framework copy:** `framework.graphql` is identical to this version's `framework-declarations.graphql` apart from line endings and a byte-order mark.
 - **Format links:** line 1 points at a fixed version of this reference, such as a tag, never a branch.
-- **References:** every `@spec` path resolves to a key in the entity, scalar or value type files, and to the right kind: `creates` and `removes` to entities, `performs` to transitions, `changes` to properties, `enforces` and `requires` to rules or `<entity>.identity`, `applies` to definitions, `path` to anything; every path in `@calls(sends:)` to a property. `std.` paths are accepted, and a shared package path is accepted with the note `References: <path> is a shared package reference and isn't checked`. Every error type's `@spec(path:)` points at an identity, rule or transition. A key repeated within one list is reported at the item's line.
+- **References:** every `@spec` reference resolves, and to the right kind: `creates` and `removes` to entities of this service, `performs` to transitions, `changes` to properties, `enforces` and `requires` to rules or an entity's identity, `applies` to definitions, `serves` to requirements, `path` to anything in this service or to a scalar or value type of another package; every reference in `@calls(sends:)` to a property. One that resolves to the wrong kind is reported with what it is. Every error type's `@spec(path:)` points at an identity, rule or transition. A key repeated within one list is reported at the item's line.
 - **Mirrors:** every app enum other than `Role` carries `@spec(path:)` to a lifecycle or a `one-of` property and mirrors its states or `values`; a value type's object and input types mirror its parts.
 - **Operations:** every root field has a description, `@allow`, and a `@spec` with a non-empty `serves`; every `Mutation` field has `@effect`; a `Query` field carries none of `creates`, `performs`, `changes`, `removes`, `enforces` or `requires`; every transition without `after` is performed by exactly one mutation, counting distinct mutations; a mutation that removes a record or moves one into a final state is `DESTRUCTIVE`; no argument or input field maps to a `set-by: system`, `calculated` or lifecycle-typed property, by its own `@spec(path:)` or by name against the entity in `creates` or `changes`; list-typed `@spec` arguments are list literals.
-- **Model calls**, with `--solution`: every `@calls` provider resolves to `<solution folder>/model-providers/<name>.yaml` whose `model-provider` field matches the file name (a `<package>.<name>` provider is a shared set, accepted with a note that it isn't checked); every sent property's sensitivity level is `none` or in the provider's `approved-for` list; `secret` never passes; the provider's `approval.review-by` date isn't in the past. Without `--solution` the check is skipped with a note.
-- **Nothing extra:** with `--solution`, every `serves` key is on the component's `requirements` (an error in a `build`, a note under `--modify`).
-- **Coverage:** with `--solution`, every requirement key on the component appears in at least one `serves` across the schema and the entity specs.
+- **Model calls:** every `@calls` provider resolves to a file in a `spec/model-providers/` folder whose `model-provider` field matches the file name; every sent property's sensitivity level is `none` or in the provider's `approved-for` list; `secret` never passes; the provider's `approval.review-by` date isn't in the past.
+- **Nothing extra:** with `--component`, every `serves` item is on the component's `requirements` (an error in a `build`, a note under `--modify`).
+- **Coverage:** with `--component`, every requirement on the component resolves and appears in at least one `serves` across the schema and the entity specs.
 - **Names:** one namespace with the entity, scalar and value type specs, including the reserved names and suffixes.
-- **Width:** every line of `schema.graphql` within 70 columns, except a URL; `framework.graphql` isn't measured.
+- **Width:** every line of `schema.graphql` within 70 columns, except a URL or a reference on a line of its own; `framework.graphql` isn't measured.
 
 Three checks can't be mechanised, so the agent runs them itself: every capability in an incoming connection's `uses` exists as an operation (contract); nothing contradicts `does-not` or a no-go (boundaries); the schema is complete enough for a mock to stand in for the service (test double).
 

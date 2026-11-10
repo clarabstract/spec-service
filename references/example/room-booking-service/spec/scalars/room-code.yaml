@@ -1,4 +1,4 @@
-format: https://github.com/clarabstract/spec-service/blob/v0.1/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
 scalar: room-code
 base: short-text
 description: >
@@ -9,4 +9,4 @@ rules:
     rule: A code is a floor number, a dot and a room number.
     holds: "3.14"
     breaks: "314"
-    serves: [rooms.code-format]
+    serves: [room-booking:requirements.rooms.code-format]

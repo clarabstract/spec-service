@@ -3,8 +3,11 @@
 // files and the GraphQL schema, against the spec-service formats.
 //
 // Usage:
-//   node check-spec.mjs <spec folder>
-//     [--solution <solution folder> --component <key>] [--modify]
+//   node check-spec.mjs <spec folder> [--component <reference>] [--modify]
+//
+// The spec folder is a service's spec/ folder. --component names the
+// service's component in its solution spec, as a reference such as
+// room-booking:solution-spec.components.room-booking-service.
 //
 // Output: one line per finding, `CHECK: message (file:line)`, errors
 // first, then notes, then a summary line. Exit 1 on any error, 2 on a
@@ -16,13 +19,14 @@
 // draft removes its final instead. Findings cite the draft's name; a
 // closing note lists the drafts. framework.graphql is never drafted.
 //
-// It never opens requirements/. With --solution it reads the solution
-// spec, and from it only the component's requirements; it looks at
-// whether findings/ holds a file, and reads model-providers/<name>.yaml
-// for every model provider the spec names (three fields of it). The
-// solution spec is solution-spec.yaml; when the folder has none, it
-// falls back to solution-excerpt.yaml, the name the skill's own
-// example uses.
+// References are resolved by spec-links, so one in another package or
+// in the solution is found through spec-locations.yaml or the
+// installed packages. A requirement file is opened only to find its
+// Feature line, and nothing of it is printed. With --component the
+// checker reads the solution spec, and from it only the component's
+// requirements, and looks at whether the solution's findings/ holds a
+// file. It reads the file of every model provider the spec names
+// (three fields of it).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -57,6 +61,7 @@ import {
   isSeq,
   visit as visitYaml,
 } from 'yaml';
+import { createResolver } from 'spec-links';
 
 // ---------------------------------------------------------------------
 // Tables. These mirror references/entity-spec-format.md: every YAML
@@ -72,16 +77,12 @@ const BUILT_IN_TYPES = [
   'date', 'date-time', 'one-of',
 ];
 
-// Framework scalars and value types are opted into with a std. path.
-// The starter set is std.email, std.url, std.duration and std.money;
-// the checker accepts any std.<name> path, since the set grows with
-// the framework.
-const STD_PATH = /^std\.[a-z][a-z0-9-]*$/;
+// belongs-to takes one of these words or a reference to an entity.
+const BELONGS_TO_WORDS = ['tenant', 'global'];
 
-// A <prefix>.<name> path whose prefix is neither an entity, scalar nor
-// value type of this service, nor std, names a type from a shared spec
-// package. It's accepted like std. and noted as unchecked.
-const SHARED_PATH = /^[a-z][a-z0-9-]*\.[a-z][a-z0-9-]*$/;
+// The folder a service keeps its spec in. spec-links finds a package
+// by it, so the folder checked has to carry this name.
+const SPEC_FOLDER = 'spec';
 
 // The five sensitivity levels. A property set by AI has at least the
 // level of its most sensitive input, in SENSITIVITY_ORDER; secret is
@@ -99,7 +100,7 @@ const ENTITY_FILE = {
   description: { required: true, shape: 'scalar' },
   synonyms: { shape: 'list' },
   identity: { required: true, shape: 'map' },
-  // tenant | global | <entity>
+  // tenant | global | a reference to an entity
   'belongs-to': { shape: 'scalar', default: 'tenant' },
   properties: { required: true, shape: 'map' },
   boundary: { shape: 'map' },
@@ -285,7 +286,7 @@ const FORMAT_LINK =
 const TAG_SHAPE = /^v\d+(\.\d+)*$/;
 
 // What each @spec argument may point at. `path` may point anywhere, and
-// `serves` holds requirement keys, not paths.
+// `serves` points at requirements.
 const SPEC_TARGETS = {
   creates: ['entity'],
   performs: ['transition'],
@@ -308,8 +309,8 @@ const RESERVED_NAMES = [
 ];
 const RESERVED_SUFFIXES = ['Page', 'Payload', 'Error', 'Input'];
 
-// What the checker reads from a solution's model-providers/<name>.yaml.
-// The format is the solution's, not this skill's.
+// What the checker reads from a model provider's file. The format is
+// the solution's, not this skill's.
 const DATE_SHAPE = /^\d{4}-\d{2}-\d{2}$/;
 
 const KEBAB = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/;
@@ -337,7 +338,7 @@ function fail(message) {
 function usage(message) {
   fail(
     `${message}\nUsage: node check-spec.mjs <spec folder>` +
-      ' [--solution <solution folder> --component <key>] [--modify]',
+      ' [--component <reference>] [--modify]',
   );
 }
 
@@ -360,8 +361,17 @@ const KIND_WORDS = {
   'value-type': 'a value type',
   part: 'a part of a value type',
   'value-type-rule': 'a value type rule',
-  std: 'a framework type',
-  shared: 'a shared package type',
+  'external-entity': 'an entity of another package',
+  'external-scalar': 'a scalar of another package',
+  'external-value-type': 'a value type of another package',
+  'external-item': 'something inside another package',
+  requirement: 'a requirement',
+  provider: 'a model provider',
+  component: 'a component',
+  'schema-item': 'a part of the schema',
+  file: 'a file',
+  folder: 'a folder',
+  field: 'a field',
   identity: 'an identity',
   property: 'a property',
   lifecycle: 'a lifecycle',
@@ -380,13 +390,10 @@ const kindWords = (kinds) => kinds.map((kind) => KIND_WORDS[kind]).join(' or ');
 // ---------------------------------------------------------------------
 
 function parseArguments(argv) {
-  const options = { specDir: null, solutionDir: null, component: null, modify: false };
+  const options = { specDir: null, component: null, modify: false };
   for (let i = 0; i < argv.length; i += 1) {
     const argument = argv[i];
-    if (argument === '--solution') {
-      options.solutionDir = argv[i + 1];
-      i += 1;
-    } else if (argument === '--component') {
+    if (argument === '--component') {
       options.component = argv[i + 1];
       i += 1;
     } else if (argument === '--modify') {
@@ -400,12 +407,7 @@ function parseArguments(argv) {
     }
   }
   if (!options.specDir) usage('A spec folder is required');
-  if (options.solutionDir === undefined || options.component === undefined) {
-    usage('--solution and --component each take a value');
-  }
-  if (Boolean(options.solutionDir) !== Boolean(options.component)) {
-    usage('--solution and --component go together');
-  }
+  if (options.component === undefined) usage('--component takes a reference');
   return options;
 }
 
@@ -485,13 +487,14 @@ function listSpecFiles(dir, folder, extension, only, removable = false) {
   return files;
 }
 
-// A parsed YAML file: `file` is the label used in findings, `draft`
-// whether the file is a draft (its name carries .draft).
+// A parsed YAML file: `file` is the label used in findings, `absolute`
+// where it is, `draft` whether the file is a draft (its name carries
+// .draft).
 function loadYaml(absolute, file, draft = false) {
   const text = readText(absolute, file);
   const lineCounter = new LineCounter();
   const doc = parseDocument(text, { lineCounter });
-  return { file, text, doc, lineCounter, draft };
+  return { file, absolute, text, doc, lineCounter, draft };
 }
 
 const lineOf = (yf, node) =>
@@ -642,20 +645,30 @@ function checkFormatLink(file, url, kind, line) {
   } else if (!TAG_SHAPE.test(match[1])) {
     error(
       'Format links',
-      `format points at ${match[1]}, which isn't a tag such as v0.1`,
+      `format points at ${match[1]}, which isn't a tag such as v0.2`,
       file,
       line,
     );
   }
 }
 
-// Every serves key found, for the coverage checks: { key, file, line }.
+// Every serves reference written in a YAML file: { text, from, file,
+// line }. They are resolved once every file is indexed.
+const servesSites = [];
+
+// Every serves reference that names a requirement, for the coverage
+// checks: { text, id, file, line }.
 const servesEntries = [];
 
 function recordServes(yf, node, atNode, what, mustBeNonEmpty) {
   const items = itemsOf(node);
   for (const item of items) {
-    servesEntries.push({ key: item.value, file: yf.file, line: lineOf(yf, item.node) });
+    servesSites.push({
+      text: item.value,
+      from: fromYaml(yf, item.node),
+      file: yf.file,
+      line: lineOf(yf, item.node),
+    });
   }
   if (mustBeNonEmpty && items.length === 0) {
     error('Nothing extra', `${what} has no serves`, yf.file, lineOf(yf, atNode));
@@ -663,8 +676,9 @@ function recordServes(yf, node, atNode, what, mustBeNonEmpty) {
 }
 
 // Every place a model provider is named, for the Model calls check:
-// { provider, file, line, sends: [{ path, level, file, line }] }, where
-// sends are the properties whose values reach the model.
+// { provider, from, file, line, sends: [{ path, level, file, line }] },
+// where provider is the reference as written, from the place it is
+// written, and sends the properties whose values reach the model.
 const providerUses = [];
 
 const sensitivityOf = (property) => property.sensitivity ?? 'none';
@@ -719,15 +733,6 @@ function indexEntity(yf, expectedName) {
   for (const property of entriesOf(get(root, 'properties'))) {
     const label = `property ${property.key}`;
     checkKebab(yf, property.key, property.keyNode, label);
-    // {history} would name the section, not the property.
-    if (Object.keys(ENTITY_FILE).includes(property.key)) {
-      error(
-        'Names',
-        `${label} shares its name with a top-level field, so {${property.key}} would be ambiguous`,
-        yf.file,
-        lineOf(yf, property.keyNode),
-      );
-    }
     const record = {
       keyNode: property.keyNode,
       node: property.value,
@@ -817,19 +822,6 @@ function indexEntity(yf, expectedName) {
         );
       }
     }
-
-    if (record.type !== undefined && record.type.startsWith('lifecycles.')) {
-      for (const field of NOT_ON_LIFECYCLE_PROPERTY) {
-        if (get(property.value, field) !== undefined) {
-          error(
-            'Fields',
-            `${label} is lifecycle-typed and must not declare ${field}`,
-            yf.file,
-            lineOf(yf, property.keyNode),
-          );
-        }
-      }
-    }
   }
 
   // A property set by AI, once every property is known: it names its
@@ -854,9 +846,10 @@ function indexEntity(yf, expectedName) {
     const sends = [];
     let highest = 0;
     for (const item of itemsOf(inputsNode)) {
-      const input = entity.properties.get(item.value);
+      const inputKey = keyUnder(yf, item, ['entities', entity.name, 'properties']);
+      const input = entity.properties.get(inputKey);
       const itemLine = lineOf(yf, item.node);
-      if (item.value === key) {
+      if (inputKey === key) {
         error('Fields', `${label} lists itself in inputs`, yf.file, itemLine);
         continue;
       }
@@ -881,7 +874,7 @@ function indexEntity(yf, expectedName) {
       }
       highest = Math.max(highest, SENSITIVITY_ORDER.indexOf(level));
       sends.push({
-        path: `${entity.name}.properties.${item.value}`,
+        path: `entities.${entity.name}.properties.${inputKey}`,
         level,
         file: yf.file,
         line: itemLine,
@@ -899,7 +892,13 @@ function indexEntity(yf, expectedName) {
     }
     const provider = textOf(providerNode);
     if (provider !== undefined) {
-      providerUses.push({ provider, file: yf.file, line: lineOf(yf, providerNode), sends });
+      providerUses.push({
+        provider,
+        from: fromYaml(yf, providerNode),
+        file: yf.file,
+        line: lineOf(yf, providerNode),
+        sends,
+      });
     }
   }
 
@@ -918,6 +917,7 @@ function indexEntity(yf, expectedName) {
       keyNode: lifecycle.keyNode,
       node: lifecycle.value,
       states: new Map(),
+      finalStates: [],
       transitions: new Map(),
     };
     entity.lifecycles.set(lifecycle.key, record);
@@ -927,25 +927,36 @@ function indexEntity(yf, expectedName) {
       checkKebab(yf, state.key, state.keyNode, `state ${state.key} of ${label}`);
       record.states.set(state.key, state);
     }
-    const isState = (name) => record.states.has(name);
+    // A state is named by reference: states.<key> from inside the
+    // lifecycle. A bare state name gets a hint.
+    const statesPath = ['entities', entity.name, 'lifecycles', lifecycle.key, 'states'];
+    const stateOf = (item) => {
+      const state = keyUnder(yf, item, statesPath);
+      return record.states.has(state) ? state : undefined;
+    };
+    const hint = (text) => (record.states.has(text) ? `; write states.${text}` : '');
 
-    const starts = textOf(get(lifecycle.value, 'starts'));
-    if (starts !== undefined && !isState(starts)) {
+    const [starts] = itemsOf(get(lifecycle.value, 'starts'));
+    if (starts !== undefined && stateOf(starts) === undefined) {
       error(
         'Fields',
-        `${label} starts in ${starts}, which isn't one of its states`,
+        `${label} starts in ${starts.value}, which isn't one of its states${hint(starts.value)}`,
         yf.file,
-        lineOf(yf, get(lifecycle.value, 'starts')),
+        lineOf(yf, starts.node),
       );
     }
     for (const item of itemsOf(get(lifecycle.value, 'final'))) {
-      if (!isState(item.value)) {
+      const state = stateOf(item);
+      if (state === undefined) {
         error(
           'Fields',
-          `${label} has final state ${item.value}, which isn't one of its states`,
+          `${label} has final state ${item.value}, which isn't one of its states` +
+            hint(item.value),
           yf.file,
           lineOf(yf, item.node),
         );
+      } else {
+        record.finalStates.push(state);
       }
     }
     recordServes(yf, get(lifecycle.value, 'serves'), lifecycle.keyNode, label, false);
@@ -958,22 +969,24 @@ function indexEntity(yf, expectedName) {
         continue;
       }
       for (const item of itemsOf(get(transition.value, 'from'))) {
-        if (!isState(item.value)) {
+        if (stateOf(item) === undefined) {
           error(
             'Fields',
-            `${transitionLabel} is from ${item.value}, which isn't a state`,
+            `${transitionLabel} is from ${item.value}, which isn't a state${hint(item.value)}`,
             yf.file,
             lineOf(yf, item.node),
           );
         }
       }
-      const to = textOf(get(transition.value, 'to'));
-      if (to !== undefined && !isState(to)) {
+      // The state the transition ends in, for the DESTRUCTIVE check.
+      const [to] = itemsOf(get(transition.value, 'to'));
+      transition.toState = to === undefined ? undefined : stateOf(to);
+      if (to !== undefined && transition.toState === undefined) {
         error(
           'Fields',
-          `${transitionLabel} goes to ${to}, which isn't a state`,
+          `${transitionLabel} goes to ${to.value}, which isn't a state${hint(to.value)}`,
           yf.file,
-          lineOf(yf, get(transition.value, 'to')),
+          lineOf(yf, to.node),
         );
       }
       recordServes(
@@ -1093,14 +1106,6 @@ function indexValueType(yf, expectedName) {
   for (const part of entriesOf(properties)) {
     const label = `part ${part.key}`;
     checkKebab(yf, part.key, part.keyNode, label);
-    if (Object.keys(VALUE_TYPE_FILE).includes(part.key)) {
-      error(
-        'Names',
-        `${label} shares its name with a top-level field, so {${part.key}} would be ambiguous`,
-        yf.file,
-        lineOf(yf, part.keyNode),
-      );
-    }
     const record = {
       keyNode: part.keyNode,
       node: part.value,
@@ -1131,59 +1136,118 @@ function indexValueType(yf, expectedName) {
 }
 
 // ---------------------------------------------------------------------
-// Paths
+// References
 // ---------------------------------------------------------------------
 
-// True when a <prefix>.<name> path names a type from a shared spec
-// package: its prefix is nothing of this service's and not std.
-function isSharedPath(reference) {
-  if (!SHARED_PATH.test(reference)) return false;
-  const [prefix] = reference.split('.');
-  return (
-    prefix !== 'std' &&
-    prefix !== 'lifecycles' &&
-    !entities.has(prefix) &&
-    !scalars.has(prefix) &&
-    !valueTypes.has(prefix) &&
-    !ENTITY_SECTIONS.includes(prefix) &&
-    !VALUE_TYPE_SECTIONS.includes(prefix)
-  );
+const resolver = createResolver();
+
+// The spec folder checked and the package it belongs to, which is the
+// folder holding it. Set in main before anything is resolved.
+let specFolder = null;
+let ownRoot = null;
+
+// Paths compared as the file system compares them.
+const pathKey = (file) => {
+  const resolved = path.resolve(file);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+};
+
+const isOwn = (target) => pathKey(target.root) === pathKey(ownRoot);
+
+// A file as findings cite it: relative to the spec folder checked.
+const labelOf = (file) => path.relative(specFolder, file).split(path.sep).join('/');
+
+// Where a reference is written, for the resolver.
+const fromYaml = (yf, node) =>
+  node?.range ? { file: yf.absolute, offset: node.range[0] } : { file: yf.absolute };
+
+// Two references name the same thing when these are equal, however
+// each was written.
+const identityOf = (target) =>
+  `${pathKey(target.root)}#${target.path ? target.path.join('.') : `${target.file}:${target.line}`}`;
+const ownIdentity = (...parts) => `${pathKey(ownRoot)}#${parts.join('.')}`;
+
+// The key a reference names when it names one directly under a mapping
+// of this package, given as the mapping's full path; undefined when it
+// names anything else, or nothing.
+function keyUnder(yf, item, mappingPath) {
+  const target = resolver.resolve(item.value, fromYaml(yf, item.node));
+  if (!target.ok || !target.path || !isOwn(target)) return undefined;
+  const under =
+    target.path.length === mappingPath.length + 1 &&
+    mappingPath.every((part, index) => target.path[index] === part);
+  return under ? target.path[mappingPath.length] : undefined;
 }
 
-// Resolves a path such as booking.rules.no-overlap to what it names:
-// { kind, ... } or null. Short forms: <entity>.<property> and
-// <value-type>.<part>, marked `short: true` because @spec paths must
-// be written in full, and, given the entity, scalar or value type the
-// text sits in, anything relative to it ({start}, {rules.no-overlap}).
-// A std. or shared package path resolves without being looked up.
-function resolvePath(reference, context) {
-  const parts = reference.split('.');
-  if (parts[0] === 'std' && parts.length === 2) return { kind: 'std' };
-  let found = null;
-  if (entities.has(parts[0])) {
-    found = resolveInEntity(entities.get(parts[0]), parts.slice(1));
-  } else if (scalars.has(parts[0])) {
-    found = resolveInScalar(scalars.get(parts[0]), parts.slice(1));
-  } else if (valueTypes.has(parts[0])) {
-    found = resolveInValueType(valueTypes.get(parts[0]), parts.slice(1));
+// The folders of this service's spec whose files the checker indexes,
+// and how a path continues inside one of them.
+const OWN_FOLDERS = {
+  entities: [entities, resolveInEntity],
+  scalars: [scalars, resolveInScalar],
+  'value-types': [valueTypes, resolveInValueType],
+};
+const EXTERNAL_KINDS = {
+  entities: 'external-entity',
+  scalars: 'external-scalar',
+  'value-types': 'external-value-type',
+};
+
+// Resolves a reference written at `from` and says what it names in the
+// checker's terms: { kind, target, id, ... }, where target is what the
+// resolver returned and id is equal for two references to one thing.
+// When the reference names nothing usable, kind is null and message
+// says why.
+function resolveReference(reference, from) {
+  const target = resolver.resolve(reference, from);
+  if (!target.ok) return { kind: null, message: target.message };
+  const named = describeTarget(target);
+  return named.kind === null ? named : { ...named, target, id: identityOf(target) };
+}
+
+function describeTarget(target) {
+  const leaf = { folder: 'folder', file: 'file', key: 'field' }[target.kind];
+  if (!target.path) return { kind: leaf };
+  const [folder, name, ...rest] = target.path;
+  const isFile = target.kind === 'file';
+  if (isOwn(target)) {
+    const indexed = OWN_FOLDERS[folder];
+    if (indexed && name !== undefined) {
+      const [store, resolveIn] = indexed;
+      const item = store.get(name);
+      if (!item) {
+        return {
+          kind: null,
+          message:
+            `${folder}.${name} names a file the checker left out: ` +
+            "an empty draft removes it, or it doesn't parse",
+        };
+      }
+      return resolveIn(item, rest) ?? { kind: 'field' };
+    }
+    if (folder === SCHEMA_BASE && name !== undefined) return { kind: 'schema-item' };
+  } else if (EXTERNAL_KINDS[folder] && name !== undefined) {
+    return { kind: isFile && rest.length === 0 ? EXTERNAL_KINDS[folder] : 'external-item' };
   }
-  if (!found && context) found = resolvePath(`${context}.${reference}`, null);
-  if (!found && isSharedPath(reference)) return { kind: 'shared' };
-  return found;
+  if (folder === 'requirements' && isFile && target.file.endsWith('.feature')) {
+    return { kind: 'requirement' };
+  }
+  if (folder === 'model-providers' && isFile && rest.length === 0) {
+    return { kind: 'provider', name };
+  }
+  if (folder === 'solution-spec' && name === 'components' && rest.length === 1) {
+    return { kind: 'component', key: rest[0] };
+  }
+  return { kind: leaf };
 }
 
+// What the rest of a path names inside a value type, an entity or a
+// scalar the checker has indexed. The resolver has already found the
+// key, so null means a key the format gives no name to.
 function resolveInValueType(valueType, rest) {
   if (rest.length === 0) return { kind: 'value-type', valueType };
   const [section, key] = rest;
-  if (!VALUE_TYPE_SECTIONS.includes(section)) {
-    const part = valueType.parts.get(section);
-    if (rest.length === 1 && part) {
-      return { kind: 'part', valueType, key: section, part, short: true };
-    }
-    return null;
-  }
   if (rest.length === 1) {
-    return get(valueType.root, section) === undefined ? null : { kind: 'section', valueType };
+    return VALUE_TYPE_SECTIONS.includes(section) ? { kind: 'section', valueType } : null;
   }
   if (rest.length !== 2) return null;
   if (section === 'properties' && valueType.parts.has(key)) {
@@ -1198,15 +1262,8 @@ function resolveInValueType(valueType, rest) {
 function resolveInEntity(entity, rest) {
   if (rest.length === 0) return { kind: 'entity', entity };
   const [section, key, sub, subKey] = rest;
-  if (!ENTITY_SECTIONS.includes(section)) {
-    const property = entity.properties.get(section);
-    if (rest.length === 1 && property) {
-      return { kind: 'property', entity, key: section, property, short: true };
-    }
-    return null;
-  }
   if (rest.length === 1) {
-    if (get(entity.root, section) === undefined) return null;
+    if (!ENTITY_SECTIONS.includes(section)) return null;
     return { kind: section === 'identity' ? 'identity' : 'section', entity };
   }
   switch (section) {
@@ -1224,10 +1281,7 @@ function resolveInEntity(entity, rest) {
       if (rest.length === 4 && sub === 'states' && lifecycle.states.has(subKey)) {
         return { kind: 'state', entity, key: subKey, lifecycle };
       }
-      if (rest.length === 3 && get(lifecycle.node, sub) !== undefined) {
-        return { kind: 'section', entity };
-      }
-      return null;
+      return rest.length === 3 ? { kind: 'section', entity } : null;
     }
     case 'rules':
       return rest.length === 2 && entity.rules.has(key) ? { kind: 'rule', entity, key } : null;
@@ -1245,47 +1299,96 @@ function resolveInScalar(scalar, rest) {
   if (rest.length === 2 && rest[0] === 'rules' && scalar.rules.has(rest[1])) {
     return { kind: 'scalar-rule', scalar, key: rest[1] };
   }
-  if (rest.length === 1 && get(scalar.root, rest[0]) !== undefined) {
-    return { kind: 'section', scalar };
-  }
-  return null;
+  return rest.length === 1 ? { kind: 'section', scalar } : null;
 }
 
 // ---------------------------------------------------------------------
 // Checks across the YAML files
 // ---------------------------------------------------------------------
 
-// What a `type:` names: built-in, lifecycle, entity, scalar,
-// value-type, std, shared, or null when nothing. A lifecycle is looked
-// up in the entity the property belongs to.
-function classifyType(entity, type) {
-  if (BUILT_IN_TYPES.includes(type)) return 'built-in';
-  if (type.startsWith('lifecycles.')) {
-    return entity?.lifecycles.has(type.slice('lifecycles.'.length)) ? 'lifecycle' : null;
-  }
-  if (entities.has(type)) return 'entity';
-  if (scalars.has(type)) return 'scalar';
-  if (valueTypes.has(type)) return 'value-type';
-  if (STD_PATH.test(type)) return 'std';
-  if (isSharedPath(type)) return 'shared';
-  return null;
+// What a `type:` names: { kind: 'built-in' } for a built-in type,
+// otherwise what its reference resolves to.
+function resolveType(yf, record) {
+  if (BUILT_IN_TYPES.includes(record.type)) return { kind: 'built-in' };
+  return resolveReference(record.type, fromYaml(yf, record.typeNode));
 }
 
-const sharedNote = (type, file, line) =>
-  note('References', `${type} is a shared package reference and isn't checked`, file, line);
+// A type written as a bare name that is one of this service's files
+// is missing its folder; this says what to write.
+function folderHint(type) {
+  for (const [folder, [store]] of Object.entries(OWN_FOLDERS)) {
+    if (store.has(type)) return `; write ${folder}.${type}`;
+  }
+  return '';
+}
+
+// The kinds of type that hold a value rather than a record or a state.
+const VALUE_KINDS = [
+  'built-in', 'scalar', 'value-type', 'external-scalar', 'external-value-type',
+];
 
 function checkTypes() {
   for (const entity of entities.values()) {
     for (const [key, property] of entity.properties) {
       if (property.type === undefined) continue;
-      const path = `${entity.name}.properties.${key}`;
-      const kind = classifyType(entity, property.type);
+      const where = `entities.${entity.name}.properties.${key}`;
+      const what = `type ${property.type} of ${where}`;
+      const resolved = resolveType(entity.yf, property);
       const typeLine = lineOf(entity.yf, property.typeNode);
-      if (kind === null) {
-        error('References', `type ${property.type} of ${path} doesn't exist`, entity.file, typeLine);
+      const line = lineOf(entity.yf, property.keyNode);
+      const hint = folderHint(property.type);
+      if (resolved.kind === null) {
+        error(
+          'References',
+          `${what} doesn't resolve: ${resolved.message}${hint}`,
+          entity.file,
+          typeLine,
+        );
         continue;
       }
-      if (kind === 'shared') sharedNote(property.type, entity.file, typeLine);
+      if (resolved.kind === 'lifecycle' && resolved.entity !== entity) {
+        error(
+          'Fields',
+          `${what} is a lifecycle of ${resolved.entity.name}; ` +
+            'a property holds a lifecycle of its own entity',
+          entity.file,
+          typeLine,
+        );
+        continue;
+      }
+      if (resolved.kind === 'external-entity') {
+        error(
+          'Fields',
+          `${what} is an entity of another package; a link to one isn't in this version`,
+          entity.file,
+          typeLine,
+        );
+        continue;
+      }
+      if (![...VALUE_KINDS, 'lifecycle', 'entity'].includes(resolved.kind)) {
+        error(
+          'References',
+          `${what} is ${KIND_WORDS[resolved.kind]}, not a type${hint}`,
+          entity.file,
+          typeLine,
+        );
+        continue;
+      }
+      // Kept for the schema checks: a lifecycle-typed property is set
+      // by the service.
+      property.typeKind = resolved.kind;
+      if (resolved.kind === 'lifecycle') {
+        for (const field of NOT_ON_LIFECYCLE_PROPERTY) {
+          if (get(property.node, field) !== undefined) {
+            error(
+              'Fields',
+              `property ${key} is lifecycle-typed and must not declare ${field}`,
+              entity.file,
+              line,
+            );
+          }
+        }
+      }
     }
   }
 
@@ -1294,53 +1397,54 @@ function checkTypes() {
   for (const valueType of valueTypes.values()) {
     for (const [key, part] of valueType.parts) {
       if (part.type === undefined) continue;
-      const path = `${valueType.name}.properties.${key}`;
+      const what = `type ${part.type} of value-types.${valueType.name}.properties.${key}`;
       const line = lineOf(valueType.yf, part.typeNode);
-      const kind = part.type.startsWith('lifecycles.') ? 'lifecycle' : classifyType(null, part.type);
-      if (kind === null) {
-        error('References', `type ${part.type} of ${path} doesn't exist`, valueType.file, line);
-      } else if (kind === 'entity') {
+      const resolved = resolveType(valueType.yf, part);
+      const hint = folderHint(part.type);
+      let problem = null;
+      if (resolved.kind === null) {
         error(
-          'Fields',
-          `type ${part.type} of ${path} is an entity; a part is never a link`,
+          'References',
+          `${what} doesn't resolve: ${resolved.message}${hint}`,
           valueType.file,
           line,
         );
-      } else if (kind === 'lifecycle') {
-        error(
-          'Fields',
-          `type ${part.type} of ${path} is a lifecycle, which a part never holds`,
-          valueType.file,
-          line,
-        );
+      } else if (['entity', 'external-entity'].includes(resolved.kind)) {
+        problem = `${what} is an entity; a part is never a link`;
+      } else if (resolved.kind === 'lifecycle') {
+        problem = `${what} is a lifecycle, which a part never holds`;
       } else if (part.type === 'one-of') {
+        problem = `${what} needs values, which a part can't have; use a scalar`;
+      } else if (!VALUE_KINDS.includes(resolved.kind)) {
         error(
-          'Fields',
-          `type one-of of ${path} needs values, which a part can't have; use a scalar`,
+          'References',
+          `${what} is ${KIND_WORDS[resolved.kind]}, not a type${hint}`,
           valueType.file,
           line,
         );
-      } else if (kind === 'shared') {
-        sharedNote(part.type, valueType.file, line);
       }
+      if (problem) error('Fields', problem, valueType.file, line);
     }
   }
 }
 
 // Every {reference} inside a string value must resolve. The raw source
-// of the scalar is scanned, so a folded block reports the right line.
-function checkBraces(yf, context) {
+// of the scalar is scanned, so a folded block reports the right line
+// and the reference resolves from where it is written.
+function checkBraces(yf) {
   visitYaml(yf.doc, {
     Scalar(key, node) {
       if (typeof node.value !== 'string' || !node.range) return;
       const raw = yf.text.slice(node.range[0], node.range[1]);
       for (const match of raw.matchAll(/\{([^{}]+)\}/g)) {
-        if (!resolvePath(match[1], context)) {
+        const offset = node.range[0] + match.index + 1;
+        const resolved = resolveReference(match[1], { file: yf.absolute, offset });
+        if (resolved.kind === null) {
           error(
             'References',
-            `{${match[1]}} doesn't resolve`,
+            `{${match[1]}} doesn't resolve: ${resolved.message}`,
             yf.file,
-            yf.lineCounter.linePos(node.range[0] + match.index).line,
+            yf.lineCounter.linePos(offset).line,
           );
         }
       }
@@ -1348,46 +1452,81 @@ function checkBraces(yf, context) {
   });
 }
 
+// The entity a belongs-to or an owns item names, or null after
+// reporting why it names none. `what` leads up to the reference, as
+// in "booking belongs to".
+function entityNamed(yf, text, node, what) {
+  const resolved = resolveReference(text, fromYaml(yf, node));
+  if (resolved.kind === 'entity') return resolved.entity;
+  const why =
+    resolved.kind === null
+      ? `doesn't resolve: ${resolved.message}`
+      : `is ${KIND_WORDS[resolved.kind]}, not an entity of this service`;
+  const hint = entities.has(text) ? `; write entities.${text}` : '';
+  error('Names', `${what} ${text}, which ${why}${hint}`, yf.file, lineOf(yf, node));
+  return null;
+}
+
 function checkBoundaries() {
+  // Resolved first, so each side can be compared with the other.
   for (const entity of entities.values()) {
-    const parentName = entity.belongsTo;
-    if (parentName !== 'tenant' && parentName !== 'global') {
-      const parent = entities.get(parentName);
-      const line = lineOf(entity.yf, entity.belongsToNode);
-      if (!parent) {
-        error(
-          'Names',
-          `${entity.name} belongs to ${parentName}, which isn't an entity`,
-          entity.file,
-          line,
+    entity.parent = BELONGS_TO_WORDS.includes(entity.belongsTo)
+      ? null
+      : entityNamed(
+          entity.yf,
+          entity.belongsTo,
+          entity.belongsToNode,
+          `${entity.name} belongs to`,
         );
-      } else if (!parent.owns.some((item) => item.value === entity.name)) {
-        error(
-          'Names',
-          `${entity.name} belongs to ${parentName} but ${parentName}.boundary.owns doesn't list it`,
-          entity.file,
-          line,
-        );
-      }
+    entity.ownsEntities = entity.owns.map((item) => ({
+      item,
+      part: entityNamed(entity.yf, item.value, item.node, `${entity.name}.boundary.owns lists`),
+    }));
+  }
+  for (const entity of entities.values()) {
+    const parent = entity.parent;
+    if (parent && !parent.ownsEntities.some((owned) => owned.part === entity)) {
+      error(
+        'Names',
+        `${entity.name} belongs to ${parent.name} but ${parent.name}.boundary.owns doesn't list it`,
+        entity.file,
+        lineOf(entity.yf, entity.belongsToNode),
+      );
     }
-    for (const item of entity.owns) {
-      const part = entities.get(item.value);
-      const line = lineOf(entity.yf, item.node);
-      if (!part) {
-        error(
-          'Names',
-          `${entity.name}.boundary.owns lists ${item.value}, which isn't an entity`,
-          entity.file,
-          line,
-        );
-      } else if (part.belongsTo !== entity.name) {
+    for (const { item, part } of entity.ownsEntities) {
+      if (part && part.parent !== entity) {
         error(
           'Names',
           `${entity.name}.boundary.owns lists ${item.value} but its belongs-to is ${part.belongsTo}`,
           entity.file,
-          line,
+          lineOf(entity.yf, item.node),
         );
       }
+    }
+  }
+}
+
+// Every serves item names a requirement. The ones that do are kept
+// for the coverage check.
+function checkServes() {
+  for (const site of servesSites) {
+    const resolved = resolveReference(site.text, site.from);
+    if (resolved.kind === 'requirement') {
+      servesEntries.push({ text: site.text, id: resolved.id, file: site.file, line: site.line });
+    } else if (resolved.kind === null) {
+      error(
+        'References',
+        `serves ${site.text} doesn't resolve: ${resolved.message}`,
+        site.file,
+        site.line,
+      );
+    } else {
+      error(
+        'References',
+        `serves ${site.text} is ${KIND_WORDS[resolved.kind]}, not a requirement`,
+        site.file,
+        site.line,
+      );
     }
   }
 }
@@ -1666,29 +1805,27 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
     return items;
   };
 
-  // A path in the schema is written in full: the <entity>.<property>
-  // short form that braces in YAML text may use is refused here. A
-  // shared package path is accepted with a note.
-  const resolveSpecPath = (target, label, file, line) => {
-    const resolved = resolvePath(target, null);
-    if (!resolved) {
-      error('References', `${label} ${target} doesn't resolve`, file, line);
+  // A reference in the schema resolves from where it is written, like
+  // any other. The schema has no keys around it, so in practice each
+  // is a full path.
+  const schemaAbsolute = path.join(specDir, schemaFile);
+  const fromSchema = (node) =>
+    node?.loc ? { file: schemaAbsolute, offset: node.loc.start } : { file: schemaAbsolute };
+  const resolveSpecPath = (target, label, node) => {
+    const resolved = resolveReference(target, fromSchema(node));
+    if (resolved.kind === null) {
+      error('References', `${label} ${target} doesn't resolve: ${resolved.message}`, ...locOf(node));
       return null;
     }
-    if (resolved.short) {
-      const owner = resolved.entity ?? resolved.valueType;
-      error(
-        'References',
-        `${label} ${target} is the short form; write ` +
-          `${owner.name}.properties.${resolved.key}`,
-        file,
-        line,
-      );
-      return null;
-    }
-    if (resolved.kind === 'shared') sharedNote(target, file, line);
     return resolved;
   };
+  // The same, saying nothing: for a path already reported where it is
+  // written.
+  const resolveQuietly = (target, node) => {
+    const resolved = resolveReference(target, fromSchema(node));
+    return resolved.kind === null ? null : resolved;
+  };
+  const fullPathOf = (resolved) => resolved.target.path.join('.');
 
   // Every list-typed directive argument is written as a list literal,
   // even with one item. @calls(sends:) is a non-null list, so the
@@ -1723,13 +1860,13 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
     if (!values) continue;
     if (values.path !== undefined) {
       const [pathNode] = itemNodesOf(spec, 'path');
-      resolveSpecPath(values.path, '@spec path', ...locOf(pathNode ?? spec));
+      resolveSpecPath(values.path, '@spec path', pathNode ?? spec);
     }
     for (const [argument, kinds] of Object.entries(SPEC_TARGETS)) {
       for (const item of distinctItemsOf(spec, argument, 'spec')) {
         const target = String(item.value);
         const [file, line] = locOf(item);
-        const resolved = resolveSpecPath(target, `@spec ${argument} path`, file, line);
+        const resolved = resolveSpecPath(target, `@spec ${argument} path`, item);
         if (resolved && !kinds.includes(resolved.kind)) {
           error(
             'References',
@@ -1742,8 +1879,20 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
       }
     }
     for (const item of distinctItemsOf(spec, 'serves', 'spec')) {
+      const text = String(item.value);
       const [file, line] = locOf(item);
-      servesEntries.push({ key: String(item.value), file, line });
+      const resolved = resolveSpecPath(text, '@spec serves', item);
+      if (!resolved) continue;
+      if (resolved.kind !== 'requirement') {
+        error(
+          'References',
+          `@spec serves ${text} is ${KIND_WORDS[resolved.kind]}, not a requirement`,
+          file,
+          line,
+        );
+        continue;
+      }
+      servesEntries.push({ text, id: resolved.id, file, line });
     }
   }
 
@@ -1757,7 +1906,7 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
     for (const item of distinctItemsOf(calls, 'sends', 'calls')) {
       const target = String(item.value);
       const [file, line] = locOf(item);
-      const resolved = resolveSpecPath(target, '@calls sends path', file, line);
+      const resolved = resolveSpecPath(target, '@calls sends path', item);
       if (!resolved) continue;
       if (resolved.kind !== 'property') {
         error(
@@ -1778,23 +1927,28 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
         );
         continue;
       }
-      sends.push({ path: target, level, file, line });
+      sends.push({ path: fullPathOf(resolved), level, file, line });
     }
     const [file, line] = locOf(calls);
-    providerUses.push({ provider: values.provider, file, line, sends });
+    const [providerNode] = itemNodesOf(calls, 'provider');
+    providerUses.push({
+      provider: values.provider,
+      from: fromSchema(providerNode ?? calls),
+      file,
+      line,
+      sends,
+    });
   };
 
   // Transitions and the mutations that perform them: a transition with
   // `after` happens on its own; every other one is performed by exactly
-  // one mutation. Looked up by path, so a wrong path counts for none.
+  // one mutation. Counted by what each path resolves to, so a wrong
+  // path counts for none.
   const performed = new Map();
-  const finalStateOf = (transitionPath) => {
-    const resolved = resolvePath(transitionPath, null);
+  const finalStateOf = (resolved) => {
     if (resolved?.kind !== 'transition') return undefined;
-    const transition = resolved.lifecycle.transitions.get(resolved.key);
-    const to = textOf(get(transition.value, 'to'));
-    const finals = itemsOf(get(resolved.lifecycle.node, 'final')).map((item) => item.value);
-    return finals.includes(to) ? to : undefined;
+    const to = resolved.lifecycle.transitions.get(resolved.key).toState;
+    return resolved.lifecycle.finalStates.includes(to) ? to : undefined;
   };
 
   const appTypes = Object.values(schema.getTypeMap()).filter((type) => inApp(type.astNode));
@@ -1862,9 +2016,12 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
       // coerce was reported above. A transition listed twice in one
       // mutation was reported at its line and counts once here.
       if (isMutation && spec) {
-        for (const transitionPath of new Set(spec.performs ?? [])) {
-          performed.set(transitionPath, (performed.get(transitionPath) ?? 0) + 1);
+        const performedHere = new Set();
+        for (const transitionPath of spec.performs ?? []) {
+          const resolved = resolveQuietly(transitionPath, node);
+          if (resolved) performedHere.add(resolved.id);
         }
+        for (const id of performedHere) performed.set(id, (performed.get(id) ?? 0) + 1);
         if (effectValues && effectValues.kind !== 'DESTRUCTIVE') {
           for (const entityPath of spec.removes ?? []) {
             error(
@@ -1875,7 +2032,7 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
             );
           }
           for (const transitionPath of spec.performs ?? []) {
-            const finalState = finalStateOf(transitionPath);
+            const finalState = finalStateOf(resolveQuietly(transitionPath, node));
             if (finalState !== undefined) {
               error(
                 'Operations',
@@ -1897,9 +2054,10 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
     for (const [lifecycleKey, lifecycle] of entity.lifecycles) {
       for (const [transitionKey, transition] of lifecycle.transitions) {
         if (get(transition.value, 'after') !== undefined) continue;
-        const transitionPath =
-          `${entity.name}.lifecycles.${lifecycleKey}.transitions.${transitionKey}`;
-        const count = performed.get(transitionPath) ?? 0;
+        const parts =
+          ['entities', entity.name, 'lifecycles', lifecycleKey, 'transitions', transitionKey];
+        const transitionPath = parts.join('.');
+        const count = performed.get(ownIdentity(...parts)) ?? 0;
         if (count !== 1) {
           error(
             'Operations',
@@ -1919,21 +2077,22 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
   // or changes. A property set by the system or calculated, or one
   // holding a lifecycle (set by the service), can't be an input.
   function checkInputs(field, spec, what) {
-    const entityNames = new Set([
-      ...(spec.creates ?? []),
-      ...(spec.changes ?? []).map((target) => target.split('.')[0]),
-    ]);
+    // The entities the operation writes: each one it creates, and the
+    // entity of each property it changes.
+    const written = new Set();
+    for (const target of [...(spec.creates ?? []), ...(spec.changes ?? [])]) {
+      const resolved = resolveQuietly(target, field.astNode);
+      if (['entity', 'property'].includes(resolved?.kind)) written.add(resolved.entity);
+    }
     const visited = new Set();
 
     const propertyFor = (name, node) => {
       const own = directiveValues('spec', node);
       if (own?.path !== undefined) {
-        const resolved = resolvePath(own.path, null);
+        const resolved = resolveQuietly(own.path, node);
         return resolved?.kind === 'property' ? resolved : null;
       }
-      for (const entityName of entityNames) {
-        const entity = entities.get(entityName);
-        if (!entity) continue;
+      for (const entity of written) {
         for (const [key, property] of entity.properties) {
           if (key === name || camel(key) === name) return { entity, key, property };
         }
@@ -1946,14 +2105,14 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
       let reason = null;
       if (found && ['system', 'calculated'].includes(found.property.setBy)) {
         reason = `set-by: ${found.property.setBy}`;
-      } else if (found && found.property.type?.startsWith('lifecycles.')) {
+      } else if (found && found.property.typeKind === 'lifecycle') {
         reason = 'lifecycle-typed';
       }
       if (reason) {
         const [file, line] = locOf(node);
         error(
           'Operations',
-          `${label} maps to ${found.entity.name}.properties.${found.key}, ` +
+          `${label} maps to entities.${found.entity.name}.properties.${found.key}, ` +
             `which is ${reason} and can't be an input`,
           file,
           line,
@@ -1996,7 +2155,7 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
           );
         }
       } else {
-        const resolved = resolvePath(spec.path, null);
+        const resolved = resolveQuietly(spec.path, type.astNode);
         let expected = null;
         if (resolved?.kind === 'lifecycle') expected = [...resolved.lifecycle.states.keys()];
         if (resolved?.kind === 'property' && resolved.property.type === 'one-of') {
@@ -2035,7 +2194,7 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
       if (!directiveNode(type.astNode, 'spec') || spec?.path === undefined) {
         error('References', `error type ${type.name} has no @spec(path:)`, file, line);
       } else {
-        const resolved = resolvePath(spec.path, null);
+        const resolved = resolveQuietly(spec.path, type.astNode);
         if (resolved && !ERROR_TYPE_TARGETS.includes(resolved.kind)) {
           error(
             'References',
@@ -2124,10 +2283,12 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
       }
       const [file, line] = locOf(type.astNode);
       const spec = directiveValues('spec', type.astNode);
-      if (spec?.path !== valueType.name) {
+      const resolved =
+        spec?.path === undefined ? null : resolveQuietly(spec.path, type.astNode);
+      if (resolved?.kind !== 'value-type' || resolved.valueType !== valueType) {
         error(
           'Mirrors',
-          `${words} ${name} must carry @spec(path: "${valueType.name}")`,
+          `${words} ${name} must carry @spec(path: "value-types.${valueType.name}")`,
           file,
           line,
         );
@@ -2162,57 +2323,66 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
 }
 
 // ---------------------------------------------------------------------
-// The solution folder: findings, coverage against the component's
+// The solution: findings, coverage against the component's
 // requirements, model providers
 // ---------------------------------------------------------------------
 
-// The solution spec's file name, then the name the skill's own example
-// uses for its excerpt, which is read only when the first is absent.
-const SOLUTION_FILES = ['solution-spec.yaml', 'solution-excerpt.yaml'];
-
-// Reads the solution spec and finds the component before the spec is
-// checked, so a wrong --component is one finding among the spec's own
-// rather than the end of the run. Returns null without --solution;
-// otherwise { dir, file, component, required }, where component is
-// null when it isn't in the file.
+// Reads the solution spec the --component reference points into.
+// Returns null without --component; otherwise { root, file, yf, key,
+// required }, where required maps what each of the component's
+// requirements resolves to onto { text, node }.
 function loadSolution(options) {
-  if (!options.solutionDir) return null;
-  const dir = path.resolve(options.solutionDir);
-  const file = SOLUTION_FILES.find((name) => fs.existsSync(path.join(dir, name)));
-  if (!file) {
-    fail(`Cannot read ${SOLUTION_FILES.join(' or ')} in ${options.solutionDir}`);
+  if (!options.component) return null;
+  // Written on the command line, so it has no keys around it: it
+  // resolves as if written at the top of the spec folder.
+  const from = { file: path.join(specFolder, 'command-line') };
+  const resolved = resolveReference(options.component, from);
+  if (resolved.kind === null) {
+    fail(`--component ${options.component} doesn't resolve: ${resolved.message}`);
   }
-  const yf = loadYaml(path.join(dir, file), file);
+  if (resolved.kind !== 'component') {
+    fail(
+      `--component ${options.component} is ${KIND_WORDS[resolved.kind]}, not a component; ` +
+        'write <solution>:solution-spec.components.<key>',
+    );
+  }
+  const absolute = resolved.target.file;
+  const file = labelOf(absolute);
+  const yf = loadYaml(absolute, file);
   if (yf.doc.errors.length > 0) {
     fail(`${file} doesn't parse: ${yf.doc.errors[0].message.split('\n')[0]}`);
   }
-  const solution = { dir, file, yf, component: null, required: new Map() };
-  const components = get(yf.doc.contents, 'components');
-  const component = get(components, options.component);
-  if (component === undefined) {
+  const component = get(get(yf.doc.contents, 'components'), resolved.key);
+  const required = new Map();
+  for (const item of itemsOf(get(component, 'requirements'))) {
+    const requirement = resolveReference(item.value, fromYaml(yf, item.node));
+    if (requirement.kind === 'requirement') {
+      required.set(requirement.id, { text: item.value, node: item.node });
+      continue;
+    }
+    const why =
+      requirement.kind === null
+        ? `doesn't resolve: ${requirement.message}`
+        : `is ${KIND_WORDS[requirement.kind]}, not a requirement`;
     error(
       'Coverage',
-      `component ${options.component} isn't in ${file}`,
+      `requirement ${item.value} of component ${resolved.key} ${why}`,
       file,
-      lineOf(yf, components ?? yf.doc.contents),
+      lineOf(yf, item.node),
     );
-    return solution;
   }
-  solution.component = component;
-  solution.required = new Map(
-    itemsOf(get(component, 'requirements')).map((item) => [item.value, item.node]),
-  );
-  return solution;
+  return { root: resolved.target.root, file, yf, key: resolved.key, required };
 }
 
 // The planner's rule: a plan with an open finding isn't usable, so
 // findings/ is absent or empty. Only the names are read.
 function checkFindings(solution) {
-  const dir = path.join(solution.dir, 'findings');
+  const dir = path.join(solution.root, 'findings');
   if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return;
   for (const name of fs.readdirSync(dir).sort()) {
-    if (!fs.statSync(path.join(dir, name)).isFile()) continue;
-    const file = `findings/${name}`;
+    const absolute = path.join(dir, name);
+    if (!fs.statSync(absolute).isFile()) continue;
+    const file = labelOf(absolute);
     error(
       'Findings',
       `${file} is an open finding, so the plan isn't usable until the planner resolves it`,
@@ -2222,23 +2392,26 @@ function checkFindings(solution) {
   }
 }
 
+// Both ways: every requirement of the component is served somewhere,
+// and nothing serves a requirement the component doesn't have. Two
+// references count as one requirement when they resolve to one file.
 function checkCoverage(options, solution, schemaBuilt) {
-  if (!solution || !solution.component) return;
+  if (!solution) return;
   const { file, yf, required } = solution;
-  const served = new Set(servesEntries.map((entry) => entry.key));
+  const served = new Set(servesEntries.map((entry) => entry.id));
 
-  // Without a built schema its serves keys are unknown, so a missing
+  // Without a built schema its serves are unknown, so a missing
   // requirement would be noise under the GraphQL errors.
   if (schemaBuilt) {
-    for (const [key, node] of required) {
-      if (!served.has(key)) {
-        error('Coverage', `requirement ${key} isn't in any serves`, file, lineOf(yf, node));
+    for (const [id, { text, node }] of required) {
+      if (!served.has(id)) {
+        error('Coverage', `requirement ${text} isn't in any serves`, file, lineOf(yf, node));
       }
     }
   }
   for (const entry of servesEntries) {
-    if (required.has(entry.key)) continue;
-    const message = `serves key ${entry.key} isn't on component ${options.component}`;
+    if (required.has(entry.id)) continue;
+    const message = `serves ${entry.text} isn't on component ${solution.key}`;
     if (options.modify) {
       note('Nothing extra', `${message}; kept as a note under --modify`, entry.file, entry.line);
     } else {
@@ -2254,24 +2427,13 @@ function today() {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
-// Reads <solution>/model-providers/<name>.yaml: model-provider matches
-// the file name, approved-for lists sensitivity levels, and
+// Reads the provider file a reference resolved to: model-provider
+// matches the file name, approved-for lists sensitivity levels, and
 // approval.review-by isn't past. Returns { approvedFor } or null when
-// the file can't be used; the use site is where a missing file is
-// reported.
-function loadProvider(solution, use) {
-  const file = `model-providers/${use.provider}.yaml`;
-  const absolute = path.join(solution.dir, file);
-  if (!fs.existsSync(absolute)) {
-    error(
-      'Model calls',
-      `provider ${use.provider} has no ${file} in the solution folder`,
-      use.file,
-      use.line,
-    );
-    return null;
-  }
-  const yf = loadYaml(absolute, file);
+// the file can't be used.
+function loadProvider(use, resolved) {
+  const file = labelOf(resolved.target.file);
+  const yf = loadYaml(resolved.target.file, file);
   if (yf.doc.errors.length > 0) {
     const [first] = yf.doc.errors;
     error('Model calls', first.message.split('\n')[0], file, first.linePos?.[0]?.line ?? 1);
@@ -2280,10 +2442,10 @@ function loadProvider(solution, use) {
   const root = yf.doc.contents;
   const declaredNode = get(root, 'model-provider');
   const declared = textOf(declaredNode);
-  if (declared !== use.provider) {
+  if (declared !== resolved.name) {
     error(
       'Model calls',
-      `${file} says model-provider: ${declared ?? 'nothing'}, not ${use.provider}`,
+      `${file} says model-provider: ${declared ?? 'nothing'}, not ${resolved.name}`,
       file,
       lineOf(yf, declaredNode ?? root),
     );
@@ -2313,35 +2475,23 @@ function loadProvider(solution, use) {
   return { approvedFor: itemsOf(get(root, 'approved-for')).map((item) => item.value) };
 }
 
-// Model calls: every provider the spec names is approved for what it
-// is sent. A <package>.<name> provider is a shared set, noted as
-// unchecked. Without --solution the check is skipped with a note, only
-// when there is something to check.
-function checkModelCalls(solution) {
-  if (providerUses.length === 0) return;
-  if (!solution) {
-    const [first] = providerUses;
-    note('Model calls', 'check skipped without --solution', first.file, first.line);
-    return;
-  }
+// Model calls: every provider the spec names resolves to a provider
+// file, and that provider is approved for what it is sent.
+function checkModelCalls() {
   const loaded = new Map();
   for (const use of providerUses) {
-    if (use.provider.includes('.')) {
-      note(
-        'Model calls',
-        `provider ${use.provider} is a shared set and isn't checked`,
-        use.file,
-        use.line,
-      );
+    const resolved = resolveReference(use.provider, use.from);
+    if (resolved.kind !== 'provider') {
+      const why =
+        resolved.kind === null
+          ? `doesn't resolve: ${resolved.message}`
+          : `is ${KIND_WORDS[resolved.kind]}, not a model provider`;
+      error('Model calls', `provider ${use.provider} ${why}`, use.file, use.line);
       continue;
     }
-    // A provider file is read once; a missing one is reported at every
-    // use, since each names it.
-    let provider = loaded.get(use.provider);
-    if (provider === undefined || provider === null) {
-      provider = loadProvider(solution, use);
-      loaded.set(use.provider, provider);
-    }
+    // A provider file is read once, however many places name it.
+    if (!loaded.has(resolved.id)) loaded.set(resolved.id, loadProvider(use, resolved));
+    const provider = loaded.get(resolved.id);
     if (!provider) continue;
     for (const sent of use.sends) {
       if (sent.level === 'none' || sent.level === 'secret') continue;
@@ -2362,10 +2512,13 @@ function checkModelCalls(solution) {
 // Width
 // ---------------------------------------------------------------------
 
+/** A line holding one item and nothing else, which no wrapping shortens. */
+const cannotWrap = (line) => !/\s/.test(line.trim().replace(/^- /, ''));
+
 function checkWidth(file, text) {
   text.split(/\r?\n/).forEach((line, index) => {
     const columns = [...line].length;
-    if (columns > WIDTH && !/https?:\/\//.test(line)) {
+    if (columns > WIDTH && !/https?:\/\//.test(line) && !cannotWrap(line)) {
       error('Width', `line is ${columns} columns, over ${WIDTH}`, file, index + 1);
     }
   });
@@ -2387,8 +2540,14 @@ function main() {
     'the skill\'s references/framework-declarations.graphql',
   );
 
-  // The solution first, so a wrong --component is reported beside the
-  // spec's own findings rather than instead of them.
+  if (path.basename(specDir) !== SPEC_FOLDER) {
+    usage(`The spec folder must be named ${SPEC_FOLDER}; got ${options.specDir}`);
+  }
+  specFolder = specDir;
+  ownRoot = path.dirname(specDir);
+
+  // The solution first: a --component that names no component ends the
+  // run before anything is checked against it.
   const solution = loadSolution(options);
   if (solution) checkFindings(solution);
 
@@ -2416,13 +2575,14 @@ function main() {
         continue;
       }
       store.set(base, index(yf, base));
-      yamlFiles.push({ yf, context: base });
+      yamlFiles.push(yf);
     }
   }
 
   checkTypes();
-  for (const { yf, context } of yamlFiles) checkBraces(yf, context);
+  for (const yf of yamlFiles) checkBraces(yf);
   checkBoundaries();
+  checkServes();
   const generatedNames = checkNames();
 
   // schema.draft.graphql shadows schema.graphql. Only the schema's own
@@ -2433,7 +2593,7 @@ function main() {
 
   const schemaBuilt = checkGraphql(specDir, referenceBytes, generatedNames);
   checkCoverage(options, solution, schemaBuilt);
-  checkModelCalls(solution);
+  checkModelCalls();
 
   if (drafts.length > 0) {
     const firstDraft = drafts[0].split(' ')[0];

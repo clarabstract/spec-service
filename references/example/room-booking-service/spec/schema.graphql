@@ -1,10 +1,10 @@
-# format: https://github.com/clarabstract/spec-service/blob/v0.1/references/operation-spec-format.md
+# format: https://github.com/clarabstract/spec-service/blob/v0.2/references/operation-spec-format.md
 
 """
 Keeps bookings of the office's meeting rooms. It does not send
 invitations, decide who may use a room or charge for rooms.
 """
-schema @spec(serves: ["access.two-roles"]) {
+schema @spec(serves: ["room-booking:requirements.access.two-roles"]) {
   query: Query
   mutation: Mutation
 }
@@ -16,22 +16,22 @@ enum Role {
   FACILITIES
 }
 
-scalar RoomCode @spec(path: "room-code")
-scalar Email @spec(path: "std.email")
+scalar RoomCode @spec(path: "scalars.room-code")
+scalar Email @spec(path: "contact-formats:scalars.email")
 
-enum RoomKind @spec(path: "room.properties.kind") {
+enum RoomKind @spec(path: "entities.room.properties.kind") {
   MEETING
   FOCUS
   BOARDROOM
 }
 
-enum BookingStatus @spec(path: "booking.lifecycles.status") {
+enum BookingStatus @spec(path: "entities.booking.lifecycles.status") {
   HELD
   CONFIRMED
   CANCELLED
 }
 
-type Room @spec(path: "room") {
+type Room @spec(path: "entities.room") {
   id: ID!
   code: RoomCode!
   name: String!
@@ -40,7 +40,7 @@ type Room @spec(path: "room") {
   contact: Email
 }
 
-type Booking @spec(path: "booking") {
+type Booking @spec(path: "entities.booking") {
   id: ID!
   room: Room!
   start: DateTime!
@@ -72,8 +72,8 @@ type Query {
   ): RoomPage!
     @allow(roles: [STAFF, FACILITIES])
     @spec(
-      applies: ["room.definitions.free"]
-      serves: ["view.free-rooms"]
+      applies: ["entities.room.definitions.free"]
+      serves: ["room-booking:requirements.view.free-rooms"]
     )
 
   """
@@ -90,8 +90,8 @@ type Query {
     @allow(roles: [STAFF, FACILITIES])
     @spec(
       serves: [
-        "view.day-plan"
-        "integrations.hold-then-plan"
+        "room-booking:requirements.view.day-plan"
+        "room-booking:requirements.integrations.hold-then-plan"
       ]
     )
 }
@@ -104,11 +104,11 @@ type Mutation {
     @effect(kind: WRITE)
     @allow(roles: [FACILITIES])
     @spec(
-      creates: ["room"]
-      enforces: ["room.identity"]
+      creates: ["entities.room"]
+      enforces: ["entities.room.identity"]
       serves: [
-        "rooms.manage"
-        "rooms.unique-code"
+        "room-booking:requirements.rooms.manage"
+        "room-booking:requirements.rooms.unique-code"
       ]
     )
 
@@ -120,9 +120,9 @@ type Mutation {
     @effect(kind: DESTRUCTIVE)
     @allow(roles: [FACILITIES])
     @spec(
-      removes: ["room"]
-      requires: ["room.rules.no-open-bookings-when-removed"]
-      serves: ["rooms.manage"]
+      removes: ["entities.room"]
+      requires: ["entities.room.rules.no-open-bookings-when-removed"]
+      serves: ["room-booking:requirements.rooms.manage"]
     )
 
   """
@@ -137,15 +137,15 @@ type Mutation {
     @effect(kind: WRITE)
     @allow(roles: [STAFF])
     @spec(
-      creates: ["booking"]
+      creates: ["entities.booking"]
       enforces: [
-        "booking.rules.no-overlap"
-        "booking.rules.valid-slot"
+        "entities.booking.rules.no-overlap"
+        "entities.booking.rules.valid-slot"
       ]
       serves: [
-        "book.no-overlap"
-        "book.valid-slot"
-        "integrations.hold-then-plan"
+        "room-booking:requirements.book.no-overlap"
+        "room-booking:requirements.book.valid-slot"
+        "room-booking:requirements.integrations.hold-then-plan"
       ]
     )
 
@@ -156,8 +156,10 @@ type Mutation {
     @effect(kind: WRITE)
     @allow(roles: [STAFF])
     @spec(
-      performs: ["booking.lifecycles.status.transitions.confirm"]
-      serves: ["book.confirm"]
+      performs: [
+        "entities.booking.lifecycles.status.transitions.confirm"
+      ]
+      serves: ["room-booking:requirements.book.confirm"]
     )
 
   """
@@ -168,9 +170,11 @@ type Mutation {
     @effect(kind: DESTRUCTIVE)
     @allow(roles: [STAFF])
     @spec(
-      performs: ["booking.lifecycles.status.transitions.cancel"]
-      requires: ["booking.rules.not-started"]
-      serves: ["cancel.until-start"]
+      performs: [
+        "entities.booking.lifecycles.status.transitions.cancel"
+      ]
+      requires: ["entities.booking.rules.not-started"]
+      serves: ["room-booking:requirements.cancel.until-start"]
     )
 }
 
@@ -218,44 +222,49 @@ type CancelBookingPayload {
 union CancelBookingError = NotFound | NotOpen | AlreadyStarted
 
 """Another room already has this code."""
-type CodeTaken implements Error @spec(path: "room.identity") {
+type CodeTaken implements Error
+  @spec(path: "entities.room.identity") {
   message: String!
   room: Room!
 }
 
 """The room has a held or confirmed booking that hasn't started."""
 type HasOpenBookings implements Error
-  @spec(path: "room.rules.no-open-bookings-when-removed") {
+  @spec(path: "entities.room.rules.no-open-bookings-when-removed") {
   message: String!
 }
 
 """A held or confirmed booking of the room overlaps the slot."""
 type SlotTaken implements Error
-  @spec(path: "booking.rules.no-overlap") {
+  @spec(path: "entities.booking.rules.no-overlap") {
   message: String!
   booking: Booking!
 }
 
 """The slot ends before it starts, or lasts more than a day."""
 type InvalidSlot implements Error
-  @spec(path: "booking.rules.valid-slot") {
+  @spec(path: "entities.booking.rules.valid-slot") {
   message: String!
 }
 
 """The booking isn't held: it is already confirmed or cancelled."""
 type NotHeld implements Error
-  @spec(path: "booking.lifecycles.status.transitions.confirm") {
+  @spec(
+    path: "entities.booking.lifecycles.status.transitions.confirm"
+  ) {
   message: String!
 }
 
 """The booking is already cancelled."""
 type NotOpen implements Error
-  @spec(path: "booking.lifecycles.status.transitions.cancel") {
+  @spec(
+    path: "entities.booking.lifecycles.status.transitions.cancel"
+  ) {
   message: String!
 }
 
 """The booking has started, so nothing can change it."""
 type AlreadyStarted implements Error
-  @spec(path: "booking.rules.not-started") {
+  @spec(path: "entities.booking.rules.not-started") {
   message: String!
 }

@@ -1,4 +1,4 @@
-format: https://github.com/clarabstract/spec-service/blob/v0.1/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
 entity: room
 description: >
   A meeting room in the office that staff can book. Facilities keep
@@ -6,14 +6,15 @@ description: >
   out of use.
 identity:
   same-when: >
-    Two rooms are the same when they have the same {code}: there is
-    one room 3.14, whatever it is called.
+    Two rooms are the same when they have the same
+    {properties.code}: there is one room 3.14, whatever it is
+    called.
   referred-to-as: >
     By code, or by code and name: "3.14", "3.14 Harbour".
-  serves: [rooms.unique-code]
+  serves: [room-booking:requirements.rooms.unique-code]
 properties:
   code:
-    type: room-code
+    type: scalars.room-code
     required: true
     changeable: false
   name:
@@ -29,25 +30,26 @@ properties:
       range: 1 to 500
   contact:
     meaning: who to ask about the room
-    type: std.email
+    type: contact-formats:scalars.email
 boundary:
-  owns: [booking]
+  owns: [entities.booking]
 rules:
   no-open-bookings-when-removed:
     rule: >
-      A room is removed only while no {booking} of it is held or
-      confirmed with a {booking.start} still ahead.
+      A room is removed only while no {entities.booking} of it is
+      held or confirmed with a {entities.booking.properties.start}
+      still ahead.
     scope: entities
     holds: a room whose bookings have all started or been cancelled
     breaks: a room with a hold for tomorrow
-    serves: [rooms.manage]
+    serves: [room-booking:requirements.rooms.manage]
 definitions:
   free:
     kind: condition
     definition: >
-      No held or confirmed {booking} of the room overlaps the
-      interval asked about.
+      No held or confirmed {entities.booking} of the room overlaps
+      the interval asked about.
     examples: >
       Booked 10:00 to 11:00: free for 11:00 to 12:00, not free for
       10:30 to 11:30.
-    serves: [view.free-rooms]
+    serves: [room-booking:requirements.view.free-rooms]

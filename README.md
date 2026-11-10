@@ -16,7 +16,7 @@ A `spec/` folder in the service's repo, with:
 - `scalars/<scalar>.yaml`: one file per custom scalar, with its base type and rules
 - `value-types/<value-type>.yaml`: one file per compound value, such as money or an address, with its parts and the rules that span them
 
-A service with no scalars has no `scalars/` folder, and the same for value types. The agent also writes a `.graphqlrc` in the repo root listing the two GraphQL files, unless one exists, so editors see the schema with the framework declarations merged in.
+A service with no scalars has no `scalars/` folder, and the same for value types. The agent also writes two files in the repo root. `spec-locations.yaml` says where the solution folder is, because the spec references the plan's requirements by the solution's name. `.graphqlrc` lists the two GraphQL files, unless one exists, so editors see the schema with the framework declarations merged in.
 
 ## Install
 
@@ -30,12 +30,14 @@ npm ci
 
 Or download `spec-service.zip` or `spec-service.skill` from [Releases](https://github.com/clarabstract/spec-service/releases), whichever your agent takes. They're the same zip, with the `spec-service` folder inside. Run `npm ci` in its `scripts/` folder before the first run.
 
+The checker resolves references with the [`spec-links`](https://github.com/clarabstract/spec-links) package. It isn't on npm, so `npm ci` downloads it from GitHub, at the tag `scripts/package.json` names.
+
 The skill follows the [Agent Skills format](https://agentskills.io/specification). The format doesn't say where skills live, so check your agent's docs for the folder.
 
 ## Needs
 
-- A solution folder written with [solution-planner](https://github.com/clarabstract/solution-planner) v0.2 or later, and whatever that skill's README says it needs; the agent learns how to read the folder from the planner's own files
-- For a property set by AI, or an operation that calls a model itself, an approved model provider spec in the solution folder's `model-providers/`; the skill never writes one
+- A solution folder written with [solution-planner](https://github.com/clarabstract/solution-planner) v0.3 or later, and whatever that skill's README says it needs; the agent learns how to read the folder from the planner's own files
+- For a property set by AI, or an operation that calls a model itself, an approved model provider spec in the solution folder's `spec/model-providers/`; the skill never writes one
 - Node.js 20 or later, for the checker
 
 ## Use
@@ -49,7 +51,7 @@ Ask your agent to write the spec for a service in a solution spec, and give it t
 - If speccing shows the solution spec is wrong, because a boundary has to move or the stakes are higher than planned, the agent raises a finding the way the planner's folder says to and stops; the planner revises the plan with you in a new session, and this skill runs again on the revised plan
 - For a component with `action: modify`, it reads the existing `spec/` in full and writes only the files the component's `changes` touches. If `spec/` is tracked by git, it edits them in place so you review the change with `git diff`, asking you first if any of them has uncommitted changes; otherwise it writes them as `.draft.` siblings, with an empty draft marking a file the change removes. It shows the diff per file and whether the change breaks callers, against what the plan says. If it does and the plan said it wouldn't, it stops and sends you back to the planner
 
-`scripts/check-spec.mjs` runs the mechanical checks on the drafts and again on the final files: the schema parses with the framework declarations merged in, every path in it points at a real key of the right kind, every file has only its allowed fields, names don't clash, every operation names its roles and the requirements it serves, every model call names an approved provider, every requirement on the component is served and nothing is unserved, and lines stay within 70 columns. Three checks stay with the agent: that every capability a caller uses exists as an operation, that nothing contradicts `does-not` or a no-go, and that a mock built from the schema could stand in for the service.
+`scripts/check-spec.mjs` runs the mechanical checks on the drafts and again on the final files: the schema parses with the framework declarations merged in, every reference resolves to the right kind of thing, in this spec, in the solution or in another package, every file has only its allowed fields, names don't clash, every operation names its roles and the requirements it serves, every model call names an approved provider, every requirement on the component is served and nothing is unserved, and lines stay within 70 columns. Three checks stay with the agent: that every capability a caller uses exists as an operation, that nothing contradicts `does-not` or a no-go, and that a mock built from the schema could stand in for the service.
 
 ## Versions
 

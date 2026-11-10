@@ -5,6 +5,7 @@
   "description": "Checks a service spec folder (entity, scalar and value type YAML plus the GraphQL schema) against the spec-service formats.",
   "dependencies": {
     "graphql": "^16.9",
+    "spec-links": "github:clarabstract/spec-links#v0.1",
     "yaml": "^2.6"
   }
 }

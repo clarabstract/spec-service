@@ -1,28 +1,43 @@
 # Entity spec format
 
-An entity spec is a YAML file describing one business concept a service owns: what makes one record distinct from another, what a record holds, the states it moves through and the rules that hold over it, all in business terms. Each entity has a file of its own at `spec/entities/<entity>.yaml` in the service's repo. A scalar, a named kind of value with rules of its own, has one at `spec/scalars/<scalar>.yaml`, and a value type, a compound value such as money or an address, has one at `spec/value-types/<value-type>.yaml`, both in the same format. The service's operations aren't here: they're in `spec/schema.graphql` beside these files, which follows the [operation spec format](operation-spec-format.md) and points into them by path. The GraphQL types and the Postgres tables are generated from these files, so a field here is a decision, not documentation. If you've found one in a repo, it records what was approved about that entity before the service was built. While a file is still being reviewed it's named with `.draft` before its extension, `booking.draft.yaml`; the checker checks a draft in place of a final file of the same name, and the files are renamed once approved.
+An entity spec is a YAML file describing one business concept a service owns: what makes one record distinct from another, what a record holds, the states it moves through and the rules that hold over it, all in business terms. Each entity has a file of its own at `spec/entities/<entity>.yaml` in the service's repo. A scalar, a named kind of value with rules of its own, has one at `spec/scalars/<scalar>.yaml`, and a value type, a compound value such as money or an address, has one at `spec/value-types/<value-type>.yaml`, both in the same format. The service's operations aren't here: they're in `spec/schema.graphql` beside these files, which follows the [operation spec format](operation-spec-format.md) and points into them by reference. The GraphQL types and the Postgres tables are generated from these files, so a field here is a decision, not documentation. If you've found one in a repo, it records what was approved about that entity before the service was built. While a file is still being reviewed it's named with `.draft` before its extension, `booking.draft.yaml`; the checker checks a draft in place of a final file of the same name, and the files are renamed once approved.
 
-**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.1/references/entity-spec-format.md`
+**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md`
 
 Every entity, scalar and value type file links to this version in its `format` field and stays pinned to it. A change to the format gets a new tag.
 
 ## File conventions
 
 - `format` is the first field, so anyone who finds the file can tell what it is.
-- Keep every line within 70 columns, including indentation, so the file reads well in a split window or on a phone. Write longer text as a folded block (`>`) wrapped at column 70. Only a URL can run over.
+- Keep every line within 70 columns, including indentation, so the file reads well in a split window or on a phone. Write longer text as a folded block (`>`) wrapped at column 70. Only a URL can run over, or a reference on a line of its own.
 - One field per line: no inline `{}` mappings. An inline list (`[held, confirmed]`) only when it's short, under about 50 characters; otherwise a block list.
 - Keys are kebab-case and stable: once the spec is approved a key doesn't change or get reused, because the schema and the other files point at it. `entity`, `scalar` and `value-type` match the file name without any `.draft`: `booking.yaml` and `booking.draft.yaml` both hold `entity: booking`.
 - Leave out what the defaults already say and what's obvious: a `meaning` the name gives, a `belongs-to: tenant`, an empty section.
 
-### Paths and references
+### References
 
-A path names one thing in the spec: an entity (`booking`), its identity (`booking.identity`), or a key in one of its sections as `<entity>.<section>.<key>` (`booking.properties.start`, `booking.rules.no-overlap`, `room.definitions.free`), one level deeper for a transition (`booking.lifecycles.status.transitions.confirm`). A scalar or a value type is its key alone (`room-code`, `money`). The schema's `@spec` arguments use the full form.
+Wherever a file names another item, it writes a reference: a path to that item. There is one way to write one, in these files, in the schema and in every spec that points here. No field has a form of its own.
 
-Every reference inside text is in braces, in full or short form. The short form leaves out what's obvious: this entity's name, and `properties` for a property. In `booking.yaml`, `{start}` is `booking.properties.start`, `{rules.no-overlap}` is `booking.rules.no-overlap`, and `{room.code}` is `room.properties.code`. Bare text is prose and never checked, so braces are the only way to tie a sentence to a key. A property may not be named after a top-level field or section (`identity`, `history`, `description`, ...), since the short form `{history}` would be ambiguous.
+- **A reference walks the `spec/` folder.** Its dot-separated parts name folders, then a file without its extension, then keys inside the file. `entities.booking.rules.no-overlap` is the key `no-overlap` under `rules` in `spec/entities/booking.yaml`. `entities.booking.identity` is that entity's identity, `entities.booking.lifecycles.status.transitions.confirm` is a transition, and `scalars.room-code` is the whole scalar.
+- **Inside the service, a reference resolves locally first.** It starts at the key it sits in and checks that key's siblings, then the keys of each enclosing mapping up to the top of the file, then the files and folders beside the file, and so on up to `spec/`. So in `booking.yaml` a rule writes `{properties.start}`, which finds the file's own `properties`; a transition writes `to: states.confirmed`, which finds the `states` beside `transitions`; and a property writes `type: entities.room`, which finds the `entities/` folder.
+- **The nearest match wins, on the first part only.** Once the first part matches, the rest must resolve from there, or the reference is an error. Only the key the reference sits in is skipped; the keys above it are candidates like any other. Under the property `room`, `type: room` finds that property, so the entity is written `entities.room`. A reference to another file always starts with its folder.
+- **Outside the service, a reference starts with a name and a colon,** and resolves from the `spec/` folder of the package or solution with that name. `room-booking:requirements.book.confirm` is a requirement of the solution `room-booking`, and `contact-formats:scalars.email` is a scalar of the package `contact-formats`. The name is the one the target gives itself: `solution` in a solution spec, `name` in a package's `package.json`. There are no aliases, and after the colon the path is always complete.
+- **A file outside `spec/`,** such as code, has no keys around it, so a reference there is complete too: `@spec(entities.booking.rules.no-overlap)`.
+
+Where another package or solution is on disk is in `spec-locations.yaml`, at the root of the service's repo or in a folder above it. It maps each name to a folder, relative to itself:
+
+```yaml
+room-booking: ../room-booking
+contact-formats: ../contact-formats
+```
+
+A name the map doesn't list is looked up as an installed Node package. The map only says where something is: each key has to be the name its target declares.
+
+Every reference inside text is in braces: `{properties.start}`, `{rules.no-overlap}`, `{entities.room.properties.code}`. Bare text is prose and never checked, so braces are the only way to tie a sentence to a key. Two limits follow from the path: a key can't contain a dot, and a folder and a file in the same folder can't share a name.
 
 ### One namespace
 
-Entity keys, scalar keys, value type keys and the keys inside every entity's sections share one namespace per service, because GraphQL and Postgres names are generated from them: `booking` becomes `Booking`, the lifecycle `booking.status` becomes `BookingStatus`, `room-code` becomes `RoomCode`, the value type `money` becomes `Money` and `MoneyInput`. No two keys may produce the same name; there are no aliases and no imports. A generated name may not be one of the schema's reserved names (`Query`, `Mutation`, `Role`, `Error`, `Effect`, `NotFound`, `Date`, `DateTime`, `Decimal`, `Cursor`) or end in `Page`, `Payload`, `Error` or `Input`.
+Entity keys, scalar keys, value type keys and the keys inside every entity's sections share one namespace per service, because GraphQL and Postgres names are generated from them: `booking` becomes `Booking`, the lifecycle `status` of `booking` becomes `BookingStatus`, `room-code` becomes `RoomCode`, the value type `money` becomes `Money` and `MoneyInput`. No two keys may produce the same name; there are no aliases and no imports. A generated name may not be one of the schema's reserved names (`Query`, `Mutation`, `Role`, `Error`, `Effect`, `NotFound`, `Date`, `DateTime`, `Decimal`, `Cursor`) or end in `Page`, `Payload`, `Error` or `Input`.
 
 ### What the framework adds
 
@@ -56,13 +71,13 @@ Sections come in this order: identity and vocabulary, `belongs-to`, `properties`
 | `identity.same-when` | Yes | - | What makes two records the same thing, with an example | Never |
 | `identity.judgement` | No | none | Only when matching is a judgement call: what decides, and how mistakes are corrected | Matching is exact |
 | `identity.referred-to-as` | Yes | - | How people refer to one record, with an example | Never |
-| `identity.serves` | No | none | The requirement keys that name this uniqueness | No requirement names it |
+| `identity.serves` | No | none | References to the requirements that name this uniqueness | No requirement names it |
 
 ### `belongs-to`
 
 | Field | Required | Default | Holds | Leave out when |
 | --- | --- | --- | --- | --- |
-| `belongs-to` | No | `tenant` | What the record belongs to: `tenant`; `global`, only for reference data copied to every tenant; or the key of the entity this one is a part of (`room`), which lists this entity in its `boundary.owns`. Every entity belongs to a tenant by default, even in a single-user service | It's the tenant |
+| `belongs-to` | No | `tenant` | What the record belongs to: `tenant`; `global`, only for reference data copied to every tenant; or a reference to the entity this one is a part of (`entities.room`), which lists this entity in its `boundary.owns`. Every entity belongs to a tenant by default, even in a single-user service | It's the tenant |
 
 ### `properties`
 
@@ -71,13 +86,13 @@ A mapping keyed by property, most important first. Each property has these field
 | Field | Required | Default | Holds | Leave out when |
 | --- | --- | --- | --- | --- |
 | `meaning` | No | - | What the property holds | The name says it |
-| `type` | Yes | - | A built-in or a path; see [Types](#types) | Never |
+| `type` | Yes | - | A built-in or a reference; see [Types](#types) | Never |
 | `values` | With `one-of` | - | The allowed values, kebab-case, as a list | The type isn't `one-of` |
 | `required` | No | `false` | `true` when every record has a value | A record can lack it |
 | `default` | No | none | The value a new record gets when none is given | There's none |
 | `set-by` | No | `user` | Who gives the value: `user`, a caller; `system`, the service; `ai`, a model using judgement; `outside`, another system; `calculated`, derived from other properties by the rule in `calculated`. A `system`, `calculated` or lifecycle-typed property is never an operation input | A caller gives it |
-| `provider` | With `set-by: ai` | - | The model provider that sets it, by path: the provider's name for one of the solution's own (`models-eu`), or `<package>.<name>` for one from a shared set. It must be approved for every input's sensitivity level; see [Properties set by AI](#properties-set-by-ai) | `set-by` isn't `ai` |
-| `inputs` | With `set-by: ai` | - | The keys of this entity's properties sent to the model, as a list | `set-by` isn't `ai` |
+| `provider` | With `set-by: ai` | - | A reference to the model provider that sets it, a file in the solution's `spec/model-providers/` (`room-booking:model-providers.models-eu`). It must be approved for every input's sensitivity level; see [Properties set by AI](#properties-set-by-ai) | `set-by` isn't `ai` |
+| `inputs` | With `set-by: ai` | - | References to this entity's properties sent to the model, as a list (`[properties.name, properties.notes]`) | `set-by` isn't `ai` |
 | `calculated` | With `set-by: calculated` | - | A mapping: `rule`, how the value is derived; `examples`; `when`, `always` or `at <business event>` for a value fixed at one moment | `set-by` isn't `calculated` |
 | `changeable` | No | `true` | `false` when the value is set once and never changes | It can change |
 | `limits` | No | none | A mapping: `range` (`1 to 500`) and `format`, the shape text must have. When a requirement names the limit, make a scalar instead, so the rule can carry `serves` | The type's own limits are enough |
@@ -91,7 +106,7 @@ Only for an entity that owns parts: entities whose `belongs-to` names it. Leave 
 
 | Field | Required | Default | Holds | Leave out when |
 | --- | --- | --- | --- | --- |
-| `owns` | Yes | - | The entities that are parts of this one, each with `belongs-to` pointing back | Never, once the section exists |
+| `owns` | Yes | - | References to the entities that are parts of this one (`entities.booking`), each with `belongs-to` pointing back | Never, once the section exists |
 | `together` | No | none | What must change in one transaction, across this entity and its parts | Each record changes on its own |
 
 ### `lifecycles`
@@ -100,15 +115,15 @@ A mapping keyed by lifecycle. Each lifecycle is held by one property of this ent
 
 | Field | Required | Default | Holds | Leave out when |
 | --- | --- | --- | --- | --- |
-| `starts` | Yes | - | The state a new record is in: one of `states` | Never |
+| `starts` | Yes | - | The state a new record is in, as a reference: `states.held` | Never |
 | `states` | Yes | - | A mapping of each state to a one-line meaning | Never |
 | `transitions` | Yes | - | A mapping keyed by transition, each named as a business event (`confirm`, `cancel`), never as an operation | Never |
-| `transitions.<key>.from` | Yes | - | The state, or list of states, the record leaves | Never |
-| `transitions.<key>.to` | Yes | - | The state it enters | Never |
+| `transitions.<key>.from` | Yes | - | The state, or list of states, the record leaves, each as `states.<key>` | Never |
+| `transitions.<key>.to` | Yes | - | The state it enters, as `states.<key>` | Never |
 | `transitions.<key>.after` | No | none | For a transition that happens on its own, with no operation: when, such as `15 minutes` after entering `from` | An operation runs it |
-| `transitions.<key>.serves` | Yes | - | The requirement keys this transition meets | Never |
-| `final` | No | none | States a record never leaves, as a list | No state is final |
-| `serves` | No | none | Requirement keys met by the lifecycle's shape rather than by one transition: its final states, or a transition that deliberately doesn't exist | Each requirement is met by one transition |
+| `transitions.<key>.serves` | Yes | - | References to the requirements this transition meets | Never |
+| `final` | No | none | States a record never leaves, as a list of `states.<key>` | No state is final |
+| `serves` | No | none | References to requirements met by the lifecycle's shape rather than by one transition: its final states, or a transition that deliberately doesn't exist | Each requirement is met by one transition |
 
 ### `rules`
 
@@ -122,7 +137,7 @@ A mapping keyed by rule: what must hold over records of this entity, in domain l
 | `certainty` | No | `exact` | `exact`: the service can tell whether it holds. `judgement`: telling is a judgement call | It's exact |
 | `holds` | No | - | An example that satisfies the rule | The wording leaves no doubt |
 | `breaks` | No | - | An example that violates it | The wording leaves no doubt |
-| `serves` | Yes | - | The requirement keys the rule meets | Never |
+| `serves` | Yes | - | References to the requirements the rule meets | Never |
 
 ### `definitions`
 
@@ -134,7 +149,7 @@ A mapping keyed by definition: named conditions and measures that queries evalua
 | `definition` | Yes | - | What it means, in domain language | Never |
 | `examples` | No | - | Cases that show the edges | The definition leaves no doubt |
 | `as-of` | No | `false` | `true` when it can be asked as of a past date, so the service keeps what that takes | It's only asked about now |
-| `serves` | Yes | - | The requirement keys | Never |
+| `serves` | Yes | - | References to the requirements it meets | Never |
 
 ### `history`
 
@@ -150,19 +165,20 @@ How long records live and what's kept about them. Leave the whole section out wh
 
 ## Types
 
-A `type` is one name: a built-in or a path. The built-ins are a closed set: `short-text`, `long-text`, `whole-number`, `decimal`, `yes-no`, `date`, `date-time` and `one-of`, which takes `values`. A built-in's name is the whole type; nothing else is declared about it.
+A `type` is one name: a built-in or a reference. The built-ins are a closed set: `short-text`, `long-text`, `whole-number`, `decimal`, `yes-no`, `date`, `date-time` and `one-of`, which takes `values`. A built-in's name is the whole type; nothing else is declared about it.
 
-| Path | Means |
+| Reference | Means |
 | --- | --- |
 | `lifecycles.<key>` | A lifecycle of this entity. The property declares nothing else; see [Lifecycle-typed properties](#lifecycle-typed-properties) |
-| `<entity>` | A link to another entity in this service, by its key |
-| `<scalar>` | An app scalar, from `spec/scalars/<scalar>.yaml` |
-| `<value-type>` | An app value type, from `spec/value-types/<value-type>.yaml` |
-| `std.<name>` | A framework scalar or value type. The starter set is `std.email`, `std.url`, `std.duration` and `std.money`. `std.` is reserved for the framework |
-| `<package>.<name>` | A scalar or value type from a shared package of spec files, by the package's own prefix (`acme.isbn`). Any prefix that isn't an entity, scalar or value type of this service and isn't `std` is read as a shared package. The checker accepts it with a note that it isn't checked |
-| `<service>.<entity>` | Another service's entity. Not in this version: today such a path reads as a shared package reference |
+| `entities.<entity>` | A link to another entity in this service |
+| `scalars.<scalar>` | An app scalar, from `spec/scalars/<scalar>.yaml` |
+| `value-types.<value-type>` | An app value type, from `spec/value-types/<value-type>.yaml` |
+| `<package>:scalars.<scalar>` or `<package>:value-types.<value-type>` | A scalar or value type of another package, by that package's name (`contact-formats:scalars.email`). The checker checks that it resolves to a scalar or value type file and reads nothing in it |
+| `<service>:entities.<entity>` | Another service's entity. Not in this version: the checker reports it as an error |
 
 Each type maps mechanically to a GraphQL type in the schema and a column type in Postgres, so a file says nothing about either.
+
+A property holds one value, never a list. A link holds one record, so a record that relates to many records of another entity, such as a booking's attendees, gets an entity of its own (`attendee`) with a link to each side. That entity is where the relationship's own properties, rules and lifecycle go, such as an attendee's response.
 
 ## Sensitivity
 
@@ -196,7 +212,7 @@ A lifecycle is a property's set of states and the moves between them. It's decla
 
 ### Identity is the one home for uniqueness
 
-Uniqueness that a requirement names is the entity's `identity` and nothing else: no field on the property under `limits`, no rule restating it. `identity.serves` names the requirement. The mutation that creates the entity lists `<entity>.identity` in `enforces` and reports a clash with an error type pointing at it. An identity with `judgement` isn't enforced mechanically: the file says what decides and how mistakes are corrected. When two records are merged, links to the one that goes move to the one that stays; see [Deletes and merges](#deletes-and-merges).
+Uniqueness that a requirement names is the entity's `identity` and nothing else: no field on the property under `limits`, no rule restating it. `identity.serves` names the requirement. The mutation that creates the entity lists `entities.<entity>.identity` in `enforces` and reports a clash with an error type pointing at it. An identity with `judgement` isn't enforced mechanically: the file says what decides and how mistakes are corrected. When two records are merged, links to the one that goes move to the one that stays; see [Deletes and merges](#deletes-and-merges).
 
 ### Deletes and merges
 
@@ -209,7 +225,7 @@ A property says nothing about what happens when the record it links to is delete
 
 ### `serves`
 
-`serves` is a list of requirement keys, allowed on `identity`, a lifecycle, a transition, a rule, a definition, a scalar rule and a value type rule, and nowhere else. Every transition, rule, definition, scalar rule and value type rule has a non-empty one: a rule nobody asked for isn't written, and the framework's own guarantees aren't declared, so nothing in a file is unserved. In a `build`, every key is on the component's `requirements` list in the solution spec. In a `modify`, keys from an earlier solution stay as they are. A requirement the service meets as a whole, such as who may call what, is served on the schema, not here.
+`serves` is a list of references to requirements, each starting with the solution's name (`room-booking:requirements.book.confirm`), allowed on `identity`, a lifecycle, a transition, a rule, a definition, a scalar rule and a value type rule, and nowhere else. Every transition, rule, definition, scalar rule and value type rule has a non-empty one: a rule nobody asked for isn't written, and the framework's own guarantees aren't declared, so nothing in a file is unserved. In a `build`, every one is on the component's `requirements` list in the solution spec. In a `modify`, ones from an earlier solution stay as they are. Every one has to resolve either way, so each solution named is in `spec-locations.yaml`. A requirement the service meets as a whole, such as who may call what, is served on the schema, not here.
 
 ### Lifecycle-typed properties
 
@@ -217,14 +233,14 @@ A property whose type is `lifecycles.<key>` is always required, starts in the li
 
 ### Properties set by AI
 
-A property with `set-by: ai` is filled by a model the service calls itself, so it names its `provider` and its `inputs`. The provider is one the solution has approved: a spec in the solution folder's `model-providers/`, named by its `model-provider` field, or one from a shared set, named `<package>.<name>`. The agent never writes a provider spec; if none fits, which provider to use, or whether to leave the property out, is a question for the person. The model's output is untrusted text with the level of its most sensitive input, so the property is `untrusted: true` and its `sensitivity` is at least the highest of its inputs' levels, ranking them `none`, `confidential`, `personal`, `sensitive`. A `secret` property is never an input. An operation that calls a model itself declares the same two things in the schema with `@calls`; see the [operation spec format](operation-spec-format.md#other-directives).
+A property with `set-by: ai` is filled by a model the service calls itself, so it names its `provider` and its `inputs`. The provider is one the solution has approved: a file in the solution's `spec/model-providers/`, carrying its file name in its `model-provider` field and referenced as `<solution>:model-providers.<name>`. Each input is a reference to a property of the same entity, `properties.<name>`. The agent never writes a provider spec; if none fits, which provider to use, or whether to leave the property out, is a question for the person. The model's output is untrusted text with the level of its most sensitive input, so the property is `untrusted: true` and its `sensitivity` is at least the highest of its inputs' levels, ranking them `none`, `confidential`, `personal`, `sensitive`. A `secret` property is never an input. An operation that calls a model itself declares the same two things in the schema with `@calls`; see the [operation spec format](operation-spec-format.md#other-directives).
 
 ## Example entity
 
-`spec/entities/booking.yaml` from the example service, which keeps bookings of an office's meeting rooms. The rest of that service is in [example/spec](example/spec); its `room.yaml` shows `boundary`, a `definitions` section and a scalar-typed property.
+`spec/entities/booking.yaml` from the example service, which keeps bookings of an office's meeting rooms. The rest of that service is in [example/room-booking-service](example/room-booking-service); its `room.yaml` shows `boundary`, a `definitions` section, a scalar-typed property and a scalar of another package. Beside it are the solution it serves, [example/room-booking](example/room-booking), the package it takes a scalar from, [example/contact-formats](example/contact-formats), and the `spec-locations.yaml` that says where both are.
 
 ```yaml
-format: https://github.com/clarabstract/spec-service/blob/v0.1/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
 entity: booking
 description: >
   A room held for one span of time by a member of staff. A booking
@@ -237,10 +253,10 @@ identity:
     booking, however many times it is asked for.
   referred-to-as: >
     By room and start: "Room 3.14 at 10:00 on 7 Nov".
-belongs-to: room
+belongs-to: entities.room
 properties:
   room:
-    type: room
+    type: entities.room
     required: true
   start:
     type: date-time
@@ -258,41 +274,44 @@ properties:
     type: lifecycles.status
 lifecycles:
   status:
-    starts: held
+    starts: states.held
     states:
       held: made, not yet confirmed; the slot is taken
       confirmed: the holder has confirmed they will use the room
       cancelled: given up before it started; the slot is free
     transitions:
       confirm:
-        from: held
-        to: confirmed
-        serves: [book.confirm]
+        from: states.held
+        to: states.confirmed
+        serves: [room-booking:requirements.book.confirm]
       cancel:
-        from: [held, confirmed]
-        to: cancelled
-        serves: [cancel.until-start]
-    final: [cancelled]
-    serves: [book.confirm]
+        from: [states.held, states.confirmed]
+        to: states.cancelled
+        serves: [room-booking:requirements.cancel.until-start]
+    final: [states.cancelled]
+    serves: [room-booking:requirements.book.confirm]
 rules:
   no-overlap:
     rule: >
-      No two held or confirmed bookings of the same {room} overlap
-      in time, even when made at the same moment.
+      No two held or confirmed bookings of the same
+      {properties.room} overlap in time, even when made at the same
+      moment.
     scope: records
     holds: room 3.14, 10:00 to 11:00 and 11:00 to 12:00
     breaks: room 3.14, 10:00 to 11:00 and 10:30 to 11:30
-    serves: [book.no-overlap, integrations.hold-then-plan]
+    serves:
+      - room-booking:requirements.book.no-overlap
+      - room-booking:requirements.integrations.hold-then-plan
   valid-slot:
     rule: >
-      A booking's {end} is after its {start}, and the two are at
-      most a day apart.
+      A booking's {properties.end} is after its {properties.start},
+      and the two are at most a day apart.
     holds: 10:00 to 11:00
     breaks: 11:00 to 10:00; 10:00 on Monday to 11:00 on Tuesday
-    serves: [book.valid-slot]
+    serves: [room-booking:requirements.book.valid-slot]
   not-started:
-    rule: A booking can change only before its {start}.
-    serves: [cancel.until-start]
+    rule: A booking can change only before its {properties.start}.
+    serves: [room-booking:requirements.cancel.until-start]
 ```
 
 ## Scalar file
@@ -312,7 +331,7 @@ A scalar is a named kind of value with rules of its own, which every property of
 `spec/scalars/room-code.yaml` from the same service.
 
 ```yaml
-format: https://github.com/clarabstract/spec-service/blob/v0.1/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
 scalar: room-code
 base: short-text
 description: >
@@ -323,12 +342,12 @@ rules:
     rule: A code is a floor number, a dot and a room number.
     holds: "3.14"
     breaks: "314"
-    serves: [rooms.code-format]
+    serves: [room-booking:requirements.rooms.code-format]
 ```
 
 ## Value type file
 
-A value type is a compound value with parts, such as money or an address, defined the same way as a scalar and used by naming it as a property's `type`. It has one file at `spec/value-types/<value-type>.yaml`, and becomes a GraphQL object type and input type plus a Postgres composite type with CHECK constraints, so its rules hold wherever the value appears. The framework's own value types are under `std.` (`std.money`) and shared ones under their package's prefix, so an app defines one only for a compound value of its own. How a value is used, who sets it, whether it's calculated, its sensitivity and whether it's untrusted, belongs to the entity property that holds it, never to its parts.
+A value type is a compound value with parts, such as money or an address, defined the same way as a scalar and used by naming it as a property's `type`. It has one file at `spec/value-types/<value-type>.yaml`, and becomes a GraphQL object type and input type plus a Postgres composite type with CHECK constraints, so its rules hold wherever the value appears. A value type that several services need belongs in a package they share and is referenced by that package's name, so an app defines one only for a compound value of its own. How a value is used, who sets it, whether it's calculated, its sensitivity and whether it's untrusted, belongs to the entity property that holds it, never to its parts.
 
 | Field | Required | Holds |
 | --- | --- | --- |
@@ -338,10 +357,10 @@ A value type is a compound value with parts, such as money or an address, define
 | `properties` | Yes | A mapping keyed by part, each with `type` (a built-in other than `one-of`, a scalar or another value type; never a link to an entity or a lifecycle), `required` (default `false`), `meaning` when the name doesn't say it, and `limits` as an entity property has them. Nothing else: no `set-by`, `sensitivity` or `untrusted` |
 | `rules` | No | A mapping keyed by rule, spanning the parts. Each has `rule`, `holds`, `breaks` and `serves`, as a scalar's rule does |
 
-An illustration of the shape, not from the example service, which needs no value type. An app would use `std.money` rather than define this one:
+An illustration of the shape, not from the example service, which needs no value type:
 
 ```yaml
-format: https://github.com/clarabstract/spec-service/blob/v0.1/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
 value-type: money
 description: >
   An amount in one currency, as it appears on a price or a bill.
@@ -356,11 +375,11 @@ properties:
 rules:
   both-or-neither:
     rule: >
-      {amount} and {currency} are both set or both empty; an amount
-      without a currency means nothing.
+      {properties.amount} and {properties.currency} are both set or
+      both empty; an amount without a currency means nothing.
     holds: 12.50 EUR
     breaks: 12.50 with no currency
-    serves: [pay.priced-in-one-currency]
+    serves: [shop:requirements.pay.priced-in-one-currency]
 ```
 
 ## No paper trail
@@ -369,25 +388,27 @@ The format has no place for a decisions log, an open-questions section, a `why` 
 
 ## Checks
 
-The checker, `node <skill>/scripts/check-spec.mjs <spec folder> [--solution <solution folder> --component <key>] [--modify]`, prints one line per finding as `CHECK: message (file:line)`, errors first, and exits 1 on any error. It never opens a solution's `requirements/`; with `--solution` it reads only the component's `requirements` list from `solution-spec.yaml`, whether `findings/` is empty, and three fields of each provider spec a `provider` names. A `.draft.` file shadows its final namesake: when both `booking.draft.yaml` and `booking.yaml` exist, the draft is checked and the final ignored, a draft with no final is checked on its own, findings cite the draft's file name, and a closing `Drafts` note lists the draft files present. On the YAML files it runs:
+The checker, `node <skill>/scripts/check-spec.mjs <spec folder> [--component <reference>] [--modify]`, prints one line per finding as `CHECK: message (file:line)`, errors first, and exits 1 on any error. The spec folder has to be named `spec`. `--component` is a reference to the service's component in the solution spec, `<solution>:solution-spec.components.<key>`; one that doesn't resolve to a component ends the run with exit code 2. Every reference is followed to the file and line it names, in this service or outside it, and files are cited relative to the spec folder checked. From a solution the checker reads the component's `requirements` list, whether `findings/` is empty, and three fields of each provider file a `provider` names. It opens a requirement file only to find its `Feature:` line and prints nothing from it. A `.draft.` file shadows its final namesake: when both `booking.draft.yaml` and `booking.yaml` exist, the draft is checked and the final ignored, a draft with no final is checked on its own, findings cite the draft's file name, and a closing `Drafts` note lists the draft files present. On the YAML files it runs:
 
-- **Findings**, with `--solution`: the solution folder's `findings/` is empty or absent, which is the planner's rule for a usable plan.
+- **Findings**, with `--component`: the solution folder's `findings/` is empty or absent, which is the planner's rule for a usable plan.
 - **Valid YAML:** each file parses; one that doesn't gets no other check.
 - **Format links:** each `format` points at a fixed version of this reference, judged by shape: a tag segment, never a branch.
-- **Fields:** each file has only the fields above, with the required ones present; `entity`, `scalar` or `value-type` matches the file name without `.draft`; `values` only with `one-of`; `calculated` only with `set-by: calculated`; `provider` and `inputs` with `set-by: ai` and only then; a property set by AI has `untrusted: true` and a `sensitivity` at least the highest of its inputs'; `sensitivity-category` only with `sensitivity: personal` or `sensitive`; `erasure-properties` only with `erasure: anonymize`; `why` only with `changes` or `retention`; `starts` is one of the states; every `from` and `to` is a state; every `final` is a state; a lifecycle-typed property declares none of `required`, `default` or `set-by`; a value type part's type is a built-in other than `one-of`, a scalar or another value type, never a link to an entity or a lifecycle; `inputs` keys are properties of the same entity, and a property set by AI never lists itself.
-- **References:** every `{...}` reference in text resolves to a key; every `type` path resolves to a lifecycle of this entity, an entity, a scalar or a value type; `std.` paths are accepted, and a shared package path is accepted with the note `References: <path> is a shared package reference and isn't checked`.
-- **Names:** one namespace across entities, scalars, value types and section keys, including the reserved GraphQL names and suffixes; a property may not share its name with a top-level field or section; `belongs-to: <entity>` matches the parent's `boundary.owns`, and vice versa.
+- **Fields:** each file has only the fields above, with the required ones present; `entity`, `scalar` or `value-type` matches the file name without `.draft`; `values` only with `one-of`; `calculated` only with `set-by: calculated`; `provider` and `inputs` with `set-by: ai` and only then; a property set by AI has `untrusted: true` and a `sensitivity` at least the highest of its inputs'; `sensitivity-category` only with `sensitivity: personal` or `sensitive`; `erasure-properties` only with `erasure: anonymize`; `why` only with `changes` or `retention`; `starts`, every `from` and `to` and every `final` is `states.<key>` for a state of the same lifecycle; a lifecycle-typed property declares none of `required`, `default` or `set-by`; a value type part's type is a built-in other than `one-of`, a scalar or another value type, never a link to an entity or a lifecycle; `inputs` are properties of the same entity, and a property set by AI never lists itself.
+- **References:** every `{...}` reference in text resolves; every `type` resolves to a lifecycle of this entity, an entity, scalar or value type of this service, or a scalar or value type of another package; every `serves` item resolves to a requirement. One that resolves to the wrong kind of thing is reported with what it is, and a bare name that is a file of this service gets the folder to write.
+- **Names:** one namespace across entities, scalars, value types and section keys, including the reserved GraphQL names and suffixes; `belongs-to` and every `boundary.owns` item resolve to entities of this service, and each `belongs-to` matches the parent's `boundary.owns`, and vice versa.
 - **Operations**, against the schema: every transition without `after` is performed by exactly one mutation, and a mutation that removes a record or moves one into a final state is `DESTRUCTIVE`.
-- **Model calls**, with `--solution`: every `provider` resolves to `<solution folder>/model-providers/<name>.yaml` whose `model-provider` field matches the file name (a `<package>.<name>` provider is a shared set, accepted with a note that it isn't checked); every input's sensitivity level is `none` or in the provider's `approved-for` list; `secret` never passes; the provider's `approval.review-by` date isn't in the past. Without `--solution` the check is skipped with a note.
-- **Nothing extra:** every transition, rule, definition, scalar rule and value type rule has a non-empty `serves`; with `--solution`, every `serves` key is on the component's `requirements` (an error in a `build`, a note with `--modify`).
-- **Coverage**, with `--solution`: every requirement key on the component appears in at least one `serves`, in these files or in the schema.
-- **Width:** every line within 70 columns, except a URL.
+- **Model calls:** every `provider` resolves to a file in a `spec/model-providers/` folder whose `model-provider` field matches the file name; every input's sensitivity level is `none` or in the provider's `approved-for` list; `secret` never passes; the provider's `approval.review-by` date isn't in the past.
+- **Nothing extra:** every transition, rule, definition, scalar rule and value type rule has a non-empty `serves`; with `--component`, every `serves` item is on the component's `requirements` (an error in a `build`, a note with `--modify`).
+- **Coverage**, with `--component`: every requirement on the component resolves and appears in at least one `serves`, in these files or in the schema.
+- **Width:** every line within 70 columns, except a URL or a reference on a line of its own.
 
-The schema-side checks in the [operation spec format](operation-spec-format.md) read these files too: every `@spec` path resolves here to the right kind of key, every enum that mirrors a lifecycle or a `one-of` property matches its states or `values`, and a value type's object and input types mirror its parts. The agent checks for itself that nothing in a file contradicts the component's `does-not` or a no-go, and that every rule belongs to this service.
+The schema-side checks in the [operation spec format](operation-spec-format.md) read these files too: every `@spec` reference resolves here to the right kind of key, every enum that mirrors a lifecycle or a `one-of` property matches its states or `values`, and a value type's object and input types mirror its parts. The agent checks for itself that nothing in a file contradicts the component's `does-not` or a no-go, and that every rule belongs to this service.
 
 ## Left out of this version
 
 - Archiving as an alternative to deleting: removing a record deletes it.
 - Keeping a record and clearing its link when the linked record is deleted: see [Deletes and merges](#deletes-and-merges).
 - The tenant as an entity: it's what records belong to, never a record of its own.
-- Another service's entity as a type: `<service>.<entity>` isn't read in this version; such a path is taken as a shared package reference.
+- Another service's entity as a type: a link to `<service>:entities.<entity>` is an error in this version.
+- Shared packages: a scalar or value type of another package can be referenced, but how such a package is written, versioned and checked isn't set. The example's `contact-formats` shows only the shape, and its rule has no `serves`.
+- Common formats: there is no reserved prefix, so a `std.` type no longer resolves. Which packages hold email, URL, duration and money isn't decided; until it is, an app defines the ones it needs.
