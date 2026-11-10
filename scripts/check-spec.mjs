@@ -61,7 +61,7 @@ import {
   isSeq,
   visit as visitYaml,
 } from 'yaml';
-import { createResolver } from 'spec-links';
+import { createResolver, pathKey, withoutByteOrderMark } from 'spec-links';
 
 // ---------------------------------------------------------------------
 // Tables. These mirror references/entity-spec-format.md: every YAML
@@ -413,11 +413,9 @@ function parseArguments(argv) {
 
 // A leading byte-order mark, which some editors write, is dropped so
 // line 1 and the column counts see the text itself.
-const stripBom = (text) => text.replace(/^﻿/, '');
-
 function readText(file, label) {
   try {
-    return stripBom(fs.readFileSync(file, 'utf8'));
+    return withoutByteOrderMark(fs.readFileSync(file, 'utf8'));
   } catch (cause) {
     return fail(`Cannot read ${label}: ${cause.message}`);
   }
@@ -1146,12 +1144,6 @@ const resolver = createResolver();
 let specFolder = null;
 let ownRoot = null;
 
-// Paths compared as the file system compares them.
-const pathKey = (file) => {
-  const resolved = path.resolve(file);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-};
-
 const isOwn = (target) => pathKey(target.root) === pathKey(ownRoot);
 
 // A file as findings cite it: relative to the spec folder checked.
@@ -1702,7 +1694,7 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
   // The copy must say what the reference says. A checkout may have
   // given it CRLF line endings or an editor a byte-order mark; neither
   // changes the declarations.
-  const normalize = (bytes) => stripBom(bytes.toString('utf8')).replace(/\r\n/g, '\n');
+  const normalize = (bytes) => withoutByteOrderMark(bytes.toString('utf8')).replace(/\r\n/g, '\n');
   const frameworkText = normalize(frameworkBytes);
   if (frameworkText !== normalize(referenceBytes)) {
     error(
