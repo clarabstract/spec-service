@@ -132,8 +132,6 @@ const PROPERTY = {
   // entity's properties sent to it
   provider: { shape: 'scalar' },
   inputs: { shape: 'list' },
-  'on-delete': { shape: 'scalar' },
-  'on-merge': { shape: 'scalar' },
   changeable: { shape: 'bool', default: true },
   limits: { shape: 'map' },
   sensitivity: { shape: 'enum', values: SENSITIVITY_LEVELS, default: 'none' },
@@ -157,12 +155,11 @@ const LIMITS = {
   format: { shape: 'scalar' },
 };
 
-// The section exists only when the entity owns parts, so owns and
-// on-delete are required once it does.
+// The section exists only when the entity owns parts, so owns is
+// required once it does.
 const BOUNDARY = {
   owns: { required: true, shape: 'list' },
   together: { shape: 'list' },
-  'on-delete': { required: true, shape: 'scalar' },
 };
 
 const LIFECYCLE = {
@@ -1289,23 +1286,6 @@ function checkTypes() {
         continue;
       }
       if (kind === 'shared') sharedNote(property.type, entity.file, typeLine);
-      // on-delete and on-merge say what happens when the linked record
-      // goes, so a link always has on-delete and nothing else has either.
-      const isLink = kind === 'entity';
-      const onDelete = get(property.node, 'on-delete');
-      const onMerge = get(property.node, 'on-merge');
-      const line = lineOf(entity.yf, property.keyNode);
-      if (isLink && onDelete === undefined) {
-        error('Fields', `${path} links to ${property.type} but has no on-delete`, entity.file, line);
-      }
-      if (!isLink && (onDelete !== undefined || onMerge !== undefined)) {
-        error(
-          'Fields',
-          `${path} has on-delete or on-merge but its type isn't a link`,
-          entity.file,
-          line,
-        );
-      }
     }
   }
 

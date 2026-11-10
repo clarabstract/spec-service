@@ -16,7 +16,6 @@ properties:
   room:
     type: room
     required: true
-    on-delete: deleted with the room
   start:
     type: date-time
     required: true

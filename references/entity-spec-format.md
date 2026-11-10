@@ -79,8 +79,6 @@ A mapping keyed by property, most important first. Each property has these field
 | `provider` | With `set-by: ai` | - | The model provider that sets it, by path: the provider's name for one of the solution's own (`models-eu`), or `<package>.<name>` for one from a shared set. It must be approved for every input's sensitivity level; see [Properties set by AI](#properties-set-by-ai) | `set-by` isn't `ai` |
 | `inputs` | With `set-by: ai` | - | The keys of this entity's properties sent to the model, as a list | `set-by` isn't `ai` |
 | `calculated` | With `set-by: calculated` | - | A mapping: `rule`, how the value is derived; `examples`; `when`, `always` or `at <business event>` for a value fixed at one moment | `set-by` isn't `calculated` |
-| `on-delete` | With a link type | - | What happens to this record when the linked record is deleted (`deleted with the room`) | The type isn't a link |
-| `on-merge` | No, links only | - | What happens to this record when two linked records turn out to be one and are merged | The type isn't a link, or the linked entity's identity has no `judgement`, so its records are never merged |
 | `changeable` | No | `true` | `false` when the value is set once and never changes | It can change |
 | `limits` | No | none | A mapping: `range` (`1 to 500`) and `format`, the shape text must have. When a requirement names the limit, make a scalar instead, so the rule can carry `serves` | The type's own limits are enough |
 | `sensitivity` | No | `none` | One of the five levels in [Sensitivity](#sensitivity): `personal`, `sensitive`, `confidential` or `secret`. Declared whenever it isn't `none`, whatever the stakes | It's `none` |
@@ -95,7 +93,6 @@ Only for an entity that owns parts: entities whose `belongs-to` names it. Leave 
 | --- | --- | --- | --- | --- |
 | `owns` | Yes | - | The entities that are parts of this one, each with `belongs-to` pointing back | Never, once the section exists |
 | `together` | No | none | What must change in one transaction, across this entity and its parts | Each record changes on its own |
-| `on-delete` | Yes | - | What deleting this record does to its parts, in prose | Never, once the section exists |
 
 ### `lifecycles`
 
@@ -199,7 +196,16 @@ A lifecycle is a property's set of states and the moves between them. It's decla
 
 ### Identity is the one home for uniqueness
 
-Uniqueness that a requirement names is the entity's `identity` and nothing else: no field on the property under `limits`, no rule restating it. `identity.serves` names the requirement. The mutation that creates the entity lists `<entity>.identity` in `enforces` and reports a clash with an error type pointing at it. An identity with `judgement` isn't enforced mechanically: the file says what decides and how mistakes are corrected, and `on-merge` on links to the entity says what happens to the linked records when two are merged.
+Uniqueness that a requirement names is the entity's `identity` and nothing else: no field on the property under `limits`, no rule restating it. `identity.serves` names the requirement. The mutation that creates the entity lists `<entity>.identity` in `enforces` and reports a clash with an error type pointing at it. An identity with `judgement` isn't enforced mechanically: the file says what decides and how mistakes are corrected. When two records are merged, links to the one that goes move to the one that stays; see [Deletes and merges](#deletes-and-merges).
+
+### Deletes and merges
+
+A property says nothing about what happens when the record it links to is deleted or merged. The framework decides from the shape of the spec:
+
+- **A part goes with its whole.** An entity whose `belongs-to` names another is deleted with it, so neither file says so.
+- **Any other link blocks the delete.** A record can't be deleted while another entity's record links to it.
+- **A reaction is a transition.** When a record should change because one it links to was closed, such as bookings cancelled when their room is withdrawn, that's a transition in the linking entity's lifecycle, served by the requirement that asks for it.
+- **A merge moves the links.** When two records of an entity whose identity has `judgement` turn out to be one, every link to the record that goes moves to the record that stays.
 
 ### `serves`
 
@@ -236,7 +242,6 @@ properties:
   room:
     type: room
     required: true
-    on-delete: deleted with the room
   start:
     type: date-time
     required: true
@@ -360,7 +365,7 @@ rules:
 
 ## No paper trail
 
-The format has no place for a decisions log, an open-questions section, a `why` on a rule, a note of what changed and why, a source for a field or a marker that something was inferred. The spec holds what was approved, not how it was reached. Inferences, provisional decisions and unresolved points are reported in the run's approval summary, and again in its closing report with a `path:line` citation into the written files; they stay in the chat. The rationale for a `modify` lives in that run's approval summary and in the commit, and versions come from the breaking-change process. The one exception is `history.why`: one line that ties a change history or a retention period to the stakes question that led to it. An agent that knows an earlier form of this spec, with `decisions` and `open-questions` sections, a `why` under each rule, a field on a rule naming who enforces it or a uniqueness limit on a property, doesn't add them back; the checker rejects them as unknown fields.
+The format has no place for a decisions log, an open-questions section, a `why` on a rule, a note of what changed and why, a source for a field or a marker that something was inferred. The spec holds what was approved, not how it was reached. Inferences, provisional decisions and unresolved points are reported in the run's approval summary, and again in its closing report with a `path:line` citation into the written files; they stay in the chat. The rationale for a `modify` lives in that run's approval summary and in the commit, and versions come from the breaking-change process. The one exception is `history.why`: one line that ties a change history or a retention period to the stakes question that led to it. An agent that knows an earlier form of this spec, with `decisions` and `open-questions` sections, a `why` under each rule, a field on a rule naming who enforces it, a uniqueness limit on a property, an `on-delete` or `on-merge` on a link or an `on-delete` on the boundary, doesn't add them back; the checker rejects them as unknown fields.
 
 ## Checks
 
@@ -369,7 +374,7 @@ The checker, `node <skill>/scripts/check-spec.mjs <spec folder> [--solution <sol
 - **Findings**, with `--solution`: the solution folder's `findings/` is empty or absent, which is the planner's rule for a usable plan.
 - **Valid YAML:** each file parses; one that doesn't gets no other check.
 - **Format links:** each `format` points at a fixed version of this reference, judged by shape: a tag segment, never a branch.
-- **Fields:** each file has only the fields above, with the required ones present; `entity`, `scalar` or `value-type` matches the file name without `.draft`; `values` only with `one-of`; `calculated` only with `set-by: calculated`; `provider` and `inputs` with `set-by: ai` and only then; a property set by AI has `untrusted: true` and a `sensitivity` at least the highest of its inputs'; `on-delete` on every link and only on links; `sensitivity-category` only with `sensitivity: personal` or `sensitive`; `erasure-properties` only with `erasure: anonymize`; `why` only with `changes` or `retention`; `starts` is one of the states; every `from` and `to` is a state; every `final` is a state; a lifecycle-typed property declares none of `required`, `default` or `set-by`; a value type part's type is a built-in other than `one-of`, a scalar or another value type, never a link to an entity or a lifecycle; `inputs` keys are properties of the same entity, and a property set by AI never lists itself.
+- **Fields:** each file has only the fields above, with the required ones present; `entity`, `scalar` or `value-type` matches the file name without `.draft`; `values` only with `one-of`; `calculated` only with `set-by: calculated`; `provider` and `inputs` with `set-by: ai` and only then; a property set by AI has `untrusted: true` and a `sensitivity` at least the highest of its inputs'; `sensitivity-category` only with `sensitivity: personal` or `sensitive`; `erasure-properties` only with `erasure: anonymize`; `why` only with `changes` or `retention`; `starts` is one of the states; every `from` and `to` is a state; every `final` is a state; a lifecycle-typed property declares none of `required`, `default` or `set-by`; a value type part's type is a built-in other than `one-of`, a scalar or another value type, never a link to an entity or a lifecycle; `inputs` keys are properties of the same entity, and a property set by AI never lists itself.
 - **References:** every `{...}` reference in text resolves to a key; every `type` path resolves to a lifecycle of this entity, an entity, a scalar or a value type; `std.` paths are accepted, and a shared package path is accepted with the note `References: <path> is a shared package reference and isn't checked`.
 - **Names:** one namespace across entities, scalars, value types and section keys, including the reserved GraphQL names and suffixes; a property may not share its name with a top-level field or section; `belongs-to: <entity>` matches the parent's `boundary.owns`, and vice versa.
 - **Operations**, against the schema: every transition without `after` is performed by exactly one mutation, and a mutation that removes a record or moves one into a final state is `DESTRUCTIVE`.
@@ -383,5 +388,6 @@ The schema-side checks in the [operation spec format](operation-spec-format.md) 
 ## Left out of this version
 
 - Archiving as an alternative to deleting: removing a record deletes it.
+- Keeping a record and clearing its link when the linked record is deleted: see [Deletes and merges](#deletes-and-merges).
 - The tenant as an entity: it's what records belong to, never a record of its own.
 - Another service's entity as a type: `<service>.<entity>` isn't read in this version; such a path is taken as a shared package reference.

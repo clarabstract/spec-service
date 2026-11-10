@@ -32,7 +32,6 @@ properties:
     type: std.email
 boundary:
   owns: [booking]
-  on-delete: Its bookings are deleted with it.
 rules:
   no-open-bookings-when-removed:
     rule: >
