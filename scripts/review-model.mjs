@@ -39,7 +39,7 @@ export function contractFiles(reader) {
     }
   };
   walk('spec');
-  for (const rel of ['review/provenance.yaml', 'spec-locations.yaml', 'package.json']) if (reader.exists(rel)) out.push(rel);
+  for (const rel of ['review/provenance.yaml', 'review/findings.yaml', 'spec-locations.yaml', 'package.json']) if (reader.exists(rel)) out.push(rel);
   return out;
 }
 
@@ -63,7 +63,7 @@ function packageName(reader, dir) {
   return path.basename(dir);
 }
 
-// key -> { origin, requirements, quote? }
+// key -> { origin, requirements, quote?, date? }
 function readProvenance(reader, lines) {
   const rel = 'review/provenance.yaml';
   if (!reader.exists(rel)) {
@@ -72,7 +72,7 @@ function readProvenance(reader, lines) {
   }
   const raw = readYaml(reader, rel, lines);
   if (!isObject(raw)) return new Map();
-  return new Map(Object.entries(raw).filter(([, v]) => isObject(v)).map(([k, v]) => [k, { origin: String(v.origin ?? ''), requirements: asList(v.requirements).map(String), quote: v.quote ?? null }]));
+  return new Map(Object.entries(raw).filter(([, v]) => isObject(v)).map(([k, v]) => [k, { origin: String(v.origin ?? ''), requirements: asList(v.requirements).map(String), quote: v.quote ?? null, date: v.date == null ? null : String(v.date instanceof Date ? v.date.toISOString().slice(0, 10) : v.date) }]));
 }
 
 // The slices' requirement statements: reference -> { slice, key, statement }.
@@ -105,6 +105,63 @@ function readRequirements(reader, lines) {
     walk(readYaml(reader, file, lines), []);
   }
   return { requirements: out, slices };
+}
+
+// spec-reviewer's findings (review/findings.yaml, spec-reviewer's
+// docs/findings-format.md), each with the lines it cites, read from the
+// package. A citation outside the package is shown as written, never read.
+// null when there is no findings file.
+const KINDS = ['code', 'spec', 'plan'];
+const SEVERITIES = ['high', 'medium', 'low'];
+function readFindings(reader, lines) {
+  const rel = 'review/findings.yaml';
+  if (!reader.exists(rel)) return null;
+  const raw = readYaml(reader, rel, lines);
+  if (!isObject(raw)) return null;
+  const findings = [];
+  const seen = new Set();
+  for (const [i, f] of asList(raw.findings).entries()) {
+    const where = `${rel}: finding ${i + 1}`;
+    if (!isObject(f) || typeof f.id !== 'string' || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(f.id)) { lines.push(`${where} has no kebab-case id`); continue; }
+    if (seen.has(f.id)) { lines.push(`${where}: the id ${f.id} is used twice`); continue; }
+    seen.add(f.id);
+    if (!KINDS.includes(f.kind)) lines.push(`${rel}: ${f.id}: kind should be ${KINDS.join(', ')}`);
+    if (!SEVERITIES.includes(f.severity)) lines.push(`${rel}: ${f.id}: severity should be ${SEVERITIES.join(', ')}`);
+    const cites = asList(f.cite).map(String).map((c) => readCite(reader, c));
+    for (const c of cites) if (c.problem) lines.push(`${rel}: ${f.id}: ${c.problem}`);
+    findings.push({
+      id: f.id,
+      kind: KINDS.includes(f.kind) ? f.kind : 'code',
+      severity: SEVERITIES.includes(f.severity) ? f.severity : 'medium',
+      text: String(f.text ?? '').trim(),
+      breaks: f.breaks == null ? null : String(f.breaks),
+      solution: f.solution == null ? null : String(f.solution),
+      suggest: f.suggest == null ? null : String(f.suggest).trim(),
+      cites,
+    });
+  }
+  const reviewed = isObject(raw.reviewed) ? raw.reviewed : {};
+  return {
+    mode: raw.mode === 'spec' || raw.mode === 'code' ? raw.mode : null,
+    commit: reviewed.commit == null ? null : String(reviewed.commit),
+    dirty: reviewed.dirty === true,
+    date: reviewed.date == null ? null : String(reviewed.date instanceof Date ? reviewed.date.toISOString().slice(0, 10) : reviewed.date),
+    findings,
+  };
+}
+
+// "path:line" or "path:line-line", relative to the package root
+function readCite(reader, cite) {
+  const m = /^(.+?):(\d+)(?:-(\d+))?$/.exec(cite);
+  if (!m) return { cite, problem: `${cite} is not path:line` };
+  const file = path.posix.normalize(m[1].replace(/\\/g, '/'));
+  if (file.startsWith('..') || path.posix.isAbsolute(file) || /^[a-z]:/i.test(file)) return { cite, problem: `${cite} is outside the package` };
+  const from = Number(m[2]);
+  const to = m[3] ? Number(m[3]) : from;
+  if (!reader.exists(file)) return { cite, file, from, to, problem: `${file} doesn't exist` };
+  const all = reader.read(file).split(/\r?\n/);
+  if (from < 1 || to < from || from > all.length) return { cite, file, from, to, problem: `${cite} is past the end of the file` };
+  return { cite, file, from, to, text: all.slice(from - 1, Math.min(to, all.length)).join('\n') };
 }
 
 // ---- Libraries ---------------------------------------------------------------
@@ -216,7 +273,8 @@ export function loadContract(dir, reader) {
   }
   const provenance = readProvenance(reader, lines);
   const { requirements, slices } = readRequirements(reader, lines);
-  const model = { dir, name: packageName(reader, dir), kind, provenance, requirements, slices };
+  const findings = readFindings(reader, lines);
+  const model = { dir, name: packageName(reader, dir), kind, provenance, requirements, slices, findings };
   Object.assign(model, kind === 'library' ? loadLibrary(reader, lines) : loadService(reader, lines));
   return { model, lines };
 }

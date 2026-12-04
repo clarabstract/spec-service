@@ -4,7 +4,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
-import { readFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import { lifecycleDiagram } from '../lifecycle-diagram.mjs';
 import adapter from '../review-adapter.mjs';
 
@@ -44,4 +45,39 @@ test('the example service as a page: operations, entities, a state diagram', () 
   const html = adapter.render(model, {});
   assert.match(html, /aria-label="booking status: state diagram"/);
   assert.match(html, /data-target="on:entities\.booking\.rules\.no-overlap"/);
+  assert.doesNotMatch(html, /data-target="at:findings"/); // no findings file, no section
+});
+
+test('spec-reviewer findings: their own section, approved as a list, marked on what they break', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'findings-'));
+  try {
+    cpSync(EXAMPLE, dir, { recursive: true });
+    mkdirSync(path.join(dir, 'review'), { recursive: true });
+    writeFileSync(path.join(dir, 'review', 'findings.yaml'), [
+      'package: room-booking-service',
+      'mode: spec',
+      'reviewed: { commit: 4e1c9a7, dirty: false, date: 2026-12-04 }',
+      'findings:',
+      '  - id: confirm-cancelled',
+      '    kind: spec',
+      '    severity: high',
+      '    text: "{schema.Mutation.confirmBooking} says nothing about a cancelled booking."',
+      '    cite: [spec/schema.graphql:155, ../elsewhere.ts:1]',
+      '    breaks: entities.booking.lifecycles.status.transitions.confirm',
+      '',
+    ].join('\n'));
+    const { model, lines } = adapter.load(dir);
+    assert.deepEqual(lines.filter((l) => l.startsWith('review/findings.yaml')), ['review/findings.yaml: confirm-cancelled: ../elsewhere.ts:1 is outside the package']);
+    const t = adapter.targets(model);
+    assert.deepEqual(t.findings.map((f) => f.finding), ['confirm-cancelled']);
+    assert.deepEqual(t.walkthrough[0], { ...t.walkthrough[0], at: 'findings', accepts: ['verdict', 'comment'] });
+    const html = adapter.render(model, {});
+    assert.match(html, /<aside [^>]*data-target="finding:confirm-cancelled" data-accepts="verdict comment"/);
+    assert.match(html, /confirmBooking\(id: ID!\): ConfirmBookingPayload!/); // the cited line, read from the package
+    // the lifecycle that holds the transition links back to the finding, and the finding to it
+    assert.match(html, /id="lifecycle-entities-booking-lifecycles-status"[\s\S]*?href="#finding-finding-confirm-cancelled"/);
+    assert.match(html, /<code>entities\.booking\.lifecycles\.status\.transitions\.confirm<\/code>, in <a class="ref" href="#lifecycle-entities-booking-lifecycles-status">/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

@@ -358,6 +358,93 @@ function propertyText(v) {
   return bits.join(', ');
 }
 
+// ---- Findings ------------------------------------------------------------
+// spec-reviewer's findings (review/findings.yaml): a section of their own,
+// first, which the reviewer approves as a list after dismissing what isn't a
+// problem; and on each item a finding breaks, a tag and a link to it.
+
+const KIND_TEXT = { code: 'code', spec: 'contract', plan: 'plan' };
+const SEVERITY_RANK = { high: 0, medium: 1, low: 2 };
+
+function findingItem(model, f, holders) {
+  const told = f.breaks ? model.provenance.get(f.breaks) : null;
+  const cited = f.cites.filter((c) => c.text != null);
+  return {
+    id: `finding:${f.id}`,
+    kind: 'finding',
+    what: 'a finding',
+    title: f.id,
+    code: true,
+    tags: [{ text: KIND_TEXT[f.kind] }, { text: f.severity, tone: f.severity === 'high' ? 'warn' : null }],
+    body: f.text,
+    fields: [
+      f.breaks && { label: 'Breaks', value: holders.get(f.breaks) && holders.get(f.breaks) !== f.breaks ? `\`${f.breaks}\`, in ${ref(holders.get(f.breaks))}` : ref(f.breaks) },
+      told?.origin === 'told' && told.quote && { label: 'You said', value: `${oneLine(told.quote)}${told.date ? ` (${told.date})` : ''}` },
+      f.solution && { label: 'Solution', value: `\`${f.solution}\`` },
+      { label: 'Cites', value: f.cites.map((c) => `\`${c.cite}\`${c.problem ? `: ${c.problem}` : ''}`) },
+      f.suggest && { label: 'Suggests', value: oneLine(f.suggest) },
+    ].filter(Boolean),
+    codeText: cited.map((c) => `${c.cite}\n${c.text}`).join('\n\n') || null,
+    codeLabel: cited.length === 1 ? 'The cited lines' : 'The cited lines, by citation',
+    codeOpen: true,
+    target: { finding: f.id },
+  };
+}
+
+function findingsSection(model, holders) {
+  const r = model.findings;
+  if (!r) return null;
+  const list = [...r.findings].sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
+  const when = [r.mode === 'code' ? 'the code against the contract' : r.mode === 'spec' ? 'the contract against its slices' : null, r.commit ? `at \`${r.commit}\`${r.dirty ? ' with uncommitted changes' : ''}` : null, r.date].filter(Boolean).join(', ');
+  return {
+    key: 'findings',
+    title: 'Findings',
+    count: list.length,
+    accepts: ['verdict', 'comment'],
+    text: list.length
+      ? `spec-reviewer checked ${when || 'this component'}. Each finding is agreed unless you dismiss it: dismiss the ones that aren't problems, then approve the list. A comment on a finding goes to whoever fixes it.`
+      : `spec-reviewer checked ${when || 'this component'} and found nothing.`,
+    blocks: list.length ? [{ block: 'items', items: list.map((f) => findingItem(model, f, holders)) }] : [],
+  };
+}
+
+// A tag and a link on each item a finding breaks: the item itself, or else
+// the nearest item on the page that holds it (a transition's lifecycle).
+function markBroken(doc, model) {
+  const onPage = new Map();
+  for (const s of doc.sections) for (const b of s.blocks ?? []) for (const item of b.items ?? []) {
+    if (item.kind !== 'finding' && item.kind !== 'provisional' && !onPage.has(item.id)) onPage.set(item.id, item);
+  }
+  const holder = (r) => {
+    for (let parts = String(r).split('.'); parts.length; parts.pop()) {
+      const hit = onPage.get(parts.join('.'));
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const by = new Map();
+  const holders = new Map(); // breaks -> the id of the item on the page that holds it
+  for (const f of model.findings?.findings ?? []) {
+    const item = f.breaks ? holder(f.breaks) : null;
+    if (!item) continue;
+    holders.set(f.breaks, item.id); // where the reviewer reads it
+    if (!by.has(item)) by.set(item, []);
+    by.get(item).push(f);
+  }
+  for (const [item, fs] of by) {
+    item.tags = [...(item.tags ?? []), { text: fs.length === 1 ? 'a finding' : `${fs.length} findings`, tone: 'warn' }];
+    item.fields = [...(item.fields ?? []), { label: fs.length === 1 ? 'Finding' : 'Findings', value: fs.map((f) => ref(`finding:${f.id}`)) }];
+  }
+  return holders;
+}
+
 export function contractDoc(model) {
-  return model.kind === 'library' ? libraryDoc(model) : serviceDoc(model);
+  const doc = model.kind === 'library' ? libraryDoc(model) : serviceDoc(model);
+  if (!model.findings) return doc;
+  const holders = markBroken(doc, model);
+  const section = findingsSection(model, holders);
+  const n = model.findings.findings.length;
+  doc.sections = [section, ...doc.sections];
+  doc.summary = `${n ? `${plural(n, 'finding')} from spec-reviewer to look at first. ` : ''}${doc.summary}`;
+  return doc;
 }
