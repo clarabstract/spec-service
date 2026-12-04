@@ -25,8 +25,12 @@ export default docAdapter({
   folderLabel: 'package folder',
   url: import.meta.url,
   cli: fileURLToPath(new URL('./review-server.mjs', import.meta.url)),
-  // rated refs are the provenance keys, which are also the items' `on:` targets
-  attention: { rater: () => loadRater([process.env.ATTENTION_RATER_DIR, path.join(SKILLS_DIR, 'attention-rater')]) },
+  // rated refs are the provenance keys: an item's `on:` target, and its
+  // `note:` target when it is also a choice to tick
+  attention: {
+    targetOf: (ref) => [`on:${ref}`, `note:${ref}`],
+    rater: () => loadRater([process.env.ATTENTION_RATER_DIR, path.join(SKILLS_DIR, 'attention-rater')]),
+  },
   words: { agent: 'spec agent', work: 'contract' },
 
   check: (dir) => (existsSync(path.join(dir, 'spec')) ? null : `${dir} has no spec/ folder`),
