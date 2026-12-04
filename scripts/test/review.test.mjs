@@ -73,7 +73,8 @@ test('spec-reviewer findings: their own section, approved as a list, marked on w
     assert.deepEqual(t.walkthrough[0], { ...t.walkthrough[0], at: 'findings', accepts: ['verdict', 'comment'] });
     const html = adapter.render(model, {});
     assert.match(html, /<aside [^>]*data-target="finding:confirm-cancelled" data-accepts="verdict comment"/);
-    assert.match(html, /confirmBooking\(id: ID!\): ConfirmBookingPayload!/); // the cited line, read from the package
+    // the cited line, read from the package (highlighted, so read without the markup)
+    assert.match(html.replace(/<\/?span[^>]*>/g, ''), /confirmBooking\(id: ID!\): ConfirmBookingPayload!/);
     // the lifecycle that holds the transition links back to the finding, and the finding to it
     assert.match(html, /id="lifecycle-entities-booking-lifecycles-status"[\s\S]*?href="#finding-finding-confirm-cancelled"/);
     assert.match(html, /<code>entities\.booking\.lifecycles\.status\.transitions\.confirm<\/code>, in <a class="ref" href="#lifecycle-entities-booking-lifecycles-status">/);
