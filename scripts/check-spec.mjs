@@ -3,11 +3,17 @@
 // files and the GraphQL schema, against the spec-service formats.
 //
 // Usage:
-//   node check-spec.mjs <spec folder> [--component <reference>] [--modify]
+//   node check-spec.mjs <spec folder> [--slices] [--component <reference>]...
+//                       [--modify]
 //
-// The spec folder is a service's spec/ folder. --component names the
-// service's component in its solution spec, as a reference such as
-// room-booking:solution-spec.components.room-booking-service.
+// The spec folder is a service's spec/ folder. --slices checks the
+// service against every slice in spec/plan/<solution>/: a cut-down
+// solution folder per solution that uses the service, holding only
+// this component, its connections and its requirement statements.
+// --component names one component in a solution spec instead, as a
+// reference such as
+// room-booking:solution-spec.components.room-booking-service, and may
+// be given more than once.
 //
 // Output: one line per finding, `CHECK: message (file:line)`, errors
 // first, then notes, then a summary line. Exit 1 on any error, 2 on a
@@ -22,11 +28,13 @@
 // References are resolved by spec-links, so one in another package or
 // in the solution is found through spec-locations.yaml or the
 // installed packages. A requirement file is opened only to find its
-// Feature line, and nothing of it is printed. With --component the
-// checker reads the solution spec, and from it only the component's
-// requirements, and looks at whether the solution's findings/ holds a
-// file. It reads the file of every model provider the spec names
-// (three fields of it).
+// Feature line, and nothing of it is printed. With --slices or
+// --component the checker reads each solution spec, and from it only
+// the component's requirements, and looks at whether the package's
+// findings/ holds a file, and for --component the solution's too. Each
+// slice must resolve to itself through spec-locations.yaml, never to
+// the solution folder it was cut from. It reads the file of every
+// model provider the spec names (three fields of it).
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -338,7 +346,7 @@ function fail(message) {
 function usage(message) {
   fail(
     `${message}\nUsage: node check-spec.mjs <spec folder>` +
-      ' [--component <reference>] [--modify]',
+      ' [--slices] [--component <reference>]... [--modify]',
   );
 }
 
@@ -390,12 +398,17 @@ const kindWords = (kinds) => kinds.map((kind) => KIND_WORDS[kind]).join(' or ');
 // ---------------------------------------------------------------------
 
 function parseArguments(argv) {
-  const options = { specDir: null, component: null, modify: false };
+  const options = { specDir: null, components: [], slices: false, modify: false };
   for (let i = 0; i < argv.length; i += 1) {
     const argument = argv[i];
     if (argument === '--component') {
-      options.component = argv[i + 1];
+      if (argv[i + 1] === undefined || argv[i + 1].startsWith('--')) {
+        usage('--component takes a reference');
+      }
+      options.components.push(argv[i + 1]);
       i += 1;
+    } else if (argument === '--slices') {
+      options.slices = true;
     } else if (argument === '--modify') {
       options.modify = true;
     } else if (argument.startsWith('--')) {
@@ -407,7 +420,6 @@ function parseArguments(argv) {
     }
   }
   if (!options.specDir) usage('A spec folder is required');
-  if (options.component === undefined) usage('--component takes a reference');
   return options;
 }
 
@@ -1221,6 +1233,16 @@ function describeTarget(target) {
     return { kind: isFile && rest.length === 0 ? EXTERNAL_KINDS[folder] : 'external-item' };
   }
   if (folder === 'requirements' && isFile && target.file.endsWith('.feature')) {
+    return { kind: 'requirement' };
+  }
+  // A slice holds its statements in one requirements.yaml, keyed by
+  // group and then name, as the statement script prints them.
+  if (
+    folder === 'requirements' &&
+    target.kind === 'key' &&
+    path.basename(target.file, path.extname(target.file)).replace(/\.draft$/, '') === 'requirements' &&
+    rest.length === 1
+  ) {
     return { kind: 'requirement' };
   }
   if (folder === 'model-providers' && isFile && rest.length === 0) {
@@ -2319,22 +2341,24 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
 // requirements, model providers
 // ---------------------------------------------------------------------
 
-// Reads the solution spec the --component reference points into.
-// Returns null without --component; otherwise { root, file, yf, key,
-// required }, where required maps what each of the component's
-// requirements resolves to onto { text, node }.
-function loadSolution(options) {
-  if (!options.component) return null;
+// The folder slices live in, inside the spec folder.
+const PLAN_FOLDER = 'plan';
+
+// Reads the solution spec a component reference points into. Returns
+// { root, file, yf, key, required }, where required maps what each of
+// the component's requirements resolves to onto { text, node, file,
+// yf }.
+function loadComponent(reference) {
   // Written on the command line, so it has no keys around it: it
   // resolves as if written at the top of the spec folder.
   const from = { file: path.join(specFolder, 'command-line') };
-  const resolved = resolveReference(options.component, from);
+  const resolved = resolveReference(reference, from);
   if (resolved.kind === null) {
-    fail(`--component ${options.component} doesn't resolve: ${resolved.message}`);
+    fail(`--component ${reference} doesn't resolve: ${resolved.message}`);
   }
   if (resolved.kind !== 'component') {
     fail(
-      `--component ${options.component} is ${KIND_WORDS[resolved.kind]}, not a component; ` +
+      `--component ${reference} is ${KIND_WORDS[resolved.kind]}, not a component; ` +
         'write <solution>:solution-spec.components.<key>',
     );
   }
@@ -2349,7 +2373,7 @@ function loadSolution(options) {
   for (const item of itemsOf(get(component, 'requirements'))) {
     const requirement = resolveReference(item.value, fromYaml(yf, item.node));
     if (requirement.kind === 'requirement') {
-      required.set(requirement.id, { text: item.value, node: item.node });
+      required.set(requirement.id, { text: item.value, node: item.node, file, yf });
       continue;
     }
     const why =
@@ -2366,36 +2390,138 @@ function loadSolution(options) {
   return { root: resolved.target.root, file, yf, key: resolved.key, required };
 }
 
-// The planner's rule: a plan with an open finding isn't usable, so
-// findings/ is absent or empty. Only the names are read.
-function checkFindings(solution) {
-  const dir = path.join(solution.root, 'findings');
-  if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return;
-  for (const name of fs.readdirSync(dir).sort()) {
-    const absolute = path.join(dir, name);
-    if (!fs.statSync(absolute).isFile()) continue;
+// Finds the slices in spec/plan/: each folder holds spec/solution-spec.yaml
+// naming its solution and exactly one component, this one. Returns one
+// { reference, dir } per slice; problems are errors under Slices.
+function findSlices() {
+  const planDir = path.join(specFolder, PLAN_FOLDER);
+  if (!fs.existsSync(planDir) || !fs.statSync(planDir).isDirectory()) {
+    usage(`--slices needs a ${SPEC_FOLDER}/${PLAN_FOLDER}/ folder with one slice per solution`);
+  }
+  const slices = [];
+  for (const name of fs.readdirSync(planDir).sort()) {
+    const dir = path.join(planDir, name);
+    if (name.startsWith('.') || !fs.statSync(dir).isDirectory()) continue;
+    const absolute = path.join(dir, SPEC_FOLDER, 'solution-spec.yaml');
     const file = labelOf(absolute);
-    error(
-      'Findings',
-      `${file} is an open finding, so the plan isn't usable until the planner resolves it`,
-      file,
-      1,
-    );
+    if (!fs.existsSync(absolute)) {
+      error('Slices', `slice ${name} has no ${SPEC_FOLDER}/solution-spec.yaml`, labelOf(dir), 1);
+      continue;
+    }
+    const yf = loadYaml(absolute, file);
+    if (yf.doc.errors.length > 0) {
+      error('Slices', yf.doc.errors[0].message.split('\n')[0], file, 1);
+      continue;
+    }
+    const solutionNode = get(yf.doc.contents, 'solution');
+    const solution = textOf(solutionNode);
+    if (solution !== name) {
+      error(
+        'Slices',
+        `slice folder ${name} says solution: ${solution ?? 'nothing'}; they must match`,
+        file,
+        lineOf(yf, solutionNode ?? yf.doc.contents),
+      );
+      continue;
+    }
+    const components = get(yf.doc.contents, 'components');
+    const keys = isMap(components) ? components.items.map((pair) => textOf(pair.key)) : [];
+    if (keys.length !== 1) {
+      error(
+        'Slices',
+        `slice ${name} has ${plural(keys.length, 'component')}; a slice holds only this one`,
+        file,
+        lineOf(yf, components ?? yf.doc.contents),
+      );
+      continue;
+    }
+    slices.push({ reference: `${solution}:solution-spec.components.${keys[0]}`, dir });
+  }
+  if (slices.length === 0 && findings.length === 0) {
+    usage(`${SPEC_FOLDER}/${PLAN_FOLDER}/ holds no slices`);
+  }
+  return slices;
+}
+
+// Reads every component the run checks against and merges their
+// requirements. Returns null when there are none; otherwise
+// { components, required, keys }.
+function loadSolutions(options) {
+  const loaded = [];
+  if (options.slices) {
+    for (const slice of findSlices()) {
+      const component = loadComponent(slice.reference);
+      // A slice that resolves anywhere else, such as the solution
+      // folder it was cut from, would let the checker read past it.
+      if (pathKey(component.root) !== pathKey(slice.dir)) {
+        error(
+          'Slices',
+          `${slice.reference} resolves to ${component.root}, not to its slice; ` +
+            `point spec-locations.yaml at ${path.relative(ownRoot, slice.dir).split(path.sep).join('/')}`,
+          labelOf(path.join(slice.dir, SPEC_FOLDER, 'solution-spec.yaml')),
+          1,
+        );
+        continue;
+      }
+      loaded.push({ ...component, slice: true });
+    }
+  }
+  for (const reference of options.components) {
+    loaded.push({ ...loadComponent(reference), slice: false });
+  }
+  if (loaded.length === 0) return null;
+  const required = new Map();
+  for (const component of loaded) {
+    for (const [id, entry] of component.required) {
+      if (!required.has(id)) required.set(id, entry);
+    }
+  }
+  return {
+    components: loaded,
+    required,
+    keys: [...new Set(loaded.map((component) => component.key))],
+  };
+}
+
+// The planner's rule: a plan with an open finding isn't usable, so
+// findings/ is absent or empty. The package's own findings/ counts the
+// same way. Only the names are read.
+function checkFindings(solutions) {
+  const roots = [ownRoot];
+  for (const component of solutions?.components ?? []) {
+    if (!component.slice && !roots.some((root) => pathKey(root) === pathKey(component.root))) {
+      roots.push(component.root);
+    }
+  }
+  for (const root of roots) {
+    const dir = path.join(root, 'findings');
+    if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) continue;
+    for (const name of fs.readdirSync(dir).sort()) {
+      const absolute = path.join(dir, name);
+      if (!fs.statSync(absolute).isFile()) continue;
+      const file = labelOf(absolute);
+      error(
+        'Findings',
+        `${file} is an open finding, so the plan isn't usable until it's resolved`,
+        file,
+        1,
+      );
+    }
   }
 }
 
-// Both ways: every requirement of the component is served somewhere,
-// and nothing serves a requirement the component doesn't have. Two
+// Both ways: every requirement of every component checked is served
+// somewhere, and nothing serves a requirement none of them has. Two
 // references count as one requirement when they resolve to one file.
-function checkCoverage(options, solution, schemaBuilt) {
-  if (!solution) return;
-  const { file, yf, required } = solution;
+function checkCoverage(options, solutions, schemaBuilt) {
+  if (!solutions) return;
+  const { required } = solutions;
   const served = new Set(servesEntries.map((entry) => entry.id));
 
   // Without a built schema its serves are unknown, so a missing
   // requirement would be noise under the GraphQL errors.
   if (schemaBuilt) {
-    for (const [id, { text, node }] of required) {
+    for (const [id, { text, node, file, yf }] of required) {
       if (!served.has(id)) {
         error('Coverage', `requirement ${text} isn't in any serves`, file, lineOf(yf, node));
       }
@@ -2403,7 +2529,7 @@ function checkCoverage(options, solution, schemaBuilt) {
   }
   for (const entry of servesEntries) {
     if (required.has(entry.id)) continue;
-    const message = `serves ${entry.text} isn't on component ${solution.key}`;
+    const message = `serves ${entry.text} isn't on component ${solutions.keys.join(' or ')}`;
     if (options.modify) {
       note('Nothing extra', `${message}; kept as a note under --modify`, entry.file, entry.line);
     } else {
@@ -2538,10 +2664,10 @@ function main() {
   specFolder = specDir;
   ownRoot = path.dirname(specDir);
 
-  // The solution first: a --component that names no component ends the
-  // run before anything is checked against it.
-  const solution = loadSolution(options);
-  if (solution) checkFindings(solution);
+  // The solutions first: a --component that names no component ends
+  // the run before anything is checked against it.
+  const solutions = loadSolutions(options);
+  checkFindings(solutions);
 
   const yamlFiles = [];
   const folders = [
@@ -2584,7 +2710,7 @@ function main() {
   if (schemaFiles.length > 0) schemaFile = schemaFiles[0].name;
 
   const schemaBuilt = checkGraphql(specDir, referenceBytes, generatedNames);
-  checkCoverage(options, solution, schemaBuilt);
+  checkCoverage(options, solutions, schemaBuilt);
   checkModelCalls();
 
   if (drafts.length > 0) {
