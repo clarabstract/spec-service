@@ -9,26 +9,30 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadRater } from 'review-viewer/attention.mjs';
 import { docAdapter } from 'review-viewer/review-doc.mjs';
 import { folderReader } from 'review-viewer/readers.mjs';
 import { contractDoc } from './review-doc.mjs';
 import { SpecLoadError, contractFiles, loadContract } from './review-model.mjs';
 
 const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const SKILLS_DIR = path.resolve(SKILL_DIR, '..');
 const fwd = (p) => p.replace(/\\/g, '/');
-const STATE = /^(spec\/|review\/(provenance|findings)\.yaml$|spec-locations\.yaml$|package\.json$)/;
+const STATE = /^(spec\/|review\/((provenance|findings)\.yaml|attention\.json)$|spec-locations\.yaml$|package\.json$)/;
 
 export default docAdapter({
   name: 'spec-component',
   folderLabel: 'package folder',
   url: import.meta.url,
   cli: fileURLToPath(new URL('./review-server.mjs', import.meta.url)),
+  // rated refs are the provenance keys, which are also the items' `on:` targets
+  attention: { rater: () => loadRater([process.env.ATTENTION_RATER_DIR, path.join(SKILLS_DIR, 'attention-rater')]) },
   words: { agent: 'spec agent', work: 'contract' },
 
   check: (dir) => (existsSync(path.join(dir, 'spec')) ? null : `${dir} has no spec/ folder`),
 
   files: {
-    watch: ['spec/**', 'review/provenance.yaml', 'review/findings.yaml', 'spec-locations.yaml', 'package.json'],
+    watch: ['spec/**', 'review/provenance.yaml', 'review/findings.yaml', 'review/attention.json', 'spec-locations.yaml', 'package.json'],
     state: (rel) => STATE.test(rel),
     snapshot: (reader) => contractFiles(reader),
     // drafts are what is under review, not a state to compare against

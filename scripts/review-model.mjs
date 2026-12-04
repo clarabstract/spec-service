@@ -39,7 +39,7 @@ export function contractFiles(reader) {
     }
   };
   walk('spec');
-  for (const rel of ['review/provenance.yaml', 'review/findings.yaml', 'spec-locations.yaml', 'package.json']) if (reader.exists(rel)) out.push(rel);
+  for (const rel of ['review/provenance.yaml', 'review/findings.yaml', 'review/attention.json', 'spec-locations.yaml', 'package.json']) if (reader.exists(rel)) out.push(rel);
   return out;
 }
 

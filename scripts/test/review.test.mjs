@@ -48,6 +48,24 @@ test('the example service as a page: operations, entities, a state diagram', () 
   assert.doesNotMatch(html, /data-target="at:findings"/); // no findings file, no section
 });
 
+test('attention ratings: a rated item takes its level from review/attention.json', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'ratings-'));
+  try {
+    cpSync(EXAMPLE, dir, { recursive: true });
+    mkdirSync(path.join(dir, 'review'), { recursive: true });
+    const rating = (level) => ({ level, factors: {}, route: 'rule' });
+    writeFileSync(path.join(dir, 'review', 'attention.json'), JSON.stringify({
+      reviewer: 'test', skill: 'spec-component', scope: 'room-booking-service',
+      items: { 'entities.booking.rules.no-overlap': rating('review'), 'schema.Mutation.confirmBooking': rating('skip') },
+    }));
+    const html = adapter.render(adapter.load(dir).model, {});
+    assert.match(html, /data-target="on:entities\.booking\.rules\.no-overlap"[^>]*data-attention="high"/);
+    assert.match(html, /data-target="on:schema\.Mutation\.confirmBooking"[^>]*data-attention="low"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('spec-reviewer findings: their own section, approved as a list, marked on what they break', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'findings-'));
   try {
