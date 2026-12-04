@@ -133,6 +133,10 @@ async function readTypeScriptApi(file, text) {
       ts.forEachChild(child, visit);
     };
     ts.forEachChild(node, visit);
+    // A class an export throws is one its callers need, though no type
+    // mentions it: `@throws {X}` or `@throws X` in its doc comments.
+    const docs = text.slice(node.getFullStart(), node.getEnd());
+    for (const match of docs.matchAll(/@throws\s+\{?\s*([A-Za-z_$][\w$]*)/g)) names.add(match[1]);
     return names;
   };
 
@@ -141,6 +145,37 @@ async function readTypeScriptApi(file, text) {
   const byName = new Map();
   const claimed = [];
   for (const statement of source.statements) {
+    if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) {
+      const start = statement.getFullStart();
+      claimed.push([start, statement.getEnd()]);
+      const markers = readMarkers(text.slice(start, statement.getEnd())).map((marker) => ({
+        ...marker,
+        line: lineAt(text, start + marker.start),
+      }));
+      const names = ts.isExportAssignment(statement)
+        ? ['default']
+        : statement.exportClause && ts.isNamedExports(statement.exportClause)
+          ? statement.exportClause.elements.map((element) => element.name.getText(source))
+          : [];
+      if (!names.length) {
+        problems.push({
+          message: 'export * hides which names are exported; list them',
+          line: lineAt(text, statement.getStart()),
+        });
+      }
+      for (const name of names) {
+        if (byName.has(name)) continue;
+        byName.set(name, {
+          name,
+          kind: ts.isExportAssignment(statement) ? 'default' : 're-export',
+          line: lineAt(text, statement.getStart()),
+          documented: /\/\*\*[\s\S]*?\*\//.test(text.slice(start, statement.getStart())),
+          markers: markers.map((marker) => ({ ...marker })),
+          uses: new Set(),
+        });
+      }
+      continue;
+    }
     if (!isExported(statement)) continue;
     const start = statement.getFullStart();
     const body = text.slice(start, statement.getEnd());

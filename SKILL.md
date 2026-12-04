@@ -102,7 +102,7 @@ Caller:
     - framework-runtime:requirements.auth.caller-from-token
 ```
 
-An item whose requirements say what it is but not every value in it, such as a table of codes, is `own`. Claim `told` only with a quote that covers the whole item. When the item changes, change its entry; when it's removed, remove the entry.
+An item whose requirements say what it is but not every value or behaviour a caller would notice, such as a table of codes or a limit, is `own`. Naming an item, or choosing how to group capabilities into items, doesn't make it `own` by itself. A helper that exists only to type another item needs no entry. Claim `told` only with a quote that covers the whole item. When the item changes, change its entry; when it's removed, remove the entry.
 
 ## Findings
 
@@ -141,4 +141,4 @@ Questions aren't a step. Collect them as they come up, and ask as soon as an ans
 - Only ask if the answer could change the contract. Look up what the slices, the conventions or the existing contract already say, rather than asking.
 - Where a widely used standard gives the answer, such as an HTTP status code or a common limit, pick it yourself. Record it as `own` and list it among the provisional decisions rather than asking.
 - Don't seek approval while an answer that could change the contract is missing, and don't pick a default for the person except as above.
-- If nobody can answer, such as in an unattended run, stop at step 6: write the drafts, the provenance record and the summary with the questions in it, and don't write the final files.
+- If nobody can answer, such as in an unattended run, draft each open item as your recommendation, record it as `own`, and keep going until the checks pass. Then stop at step 6: the summary carries the questions, numbered, and you don't write the final files. The summary goes wherever the run's instructions say, or else in your final message.

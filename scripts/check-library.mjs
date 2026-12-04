@@ -189,7 +189,12 @@ async function checkTypes(contract, file) {
     const at = where ? label(where.fileName) : file;
     const line = where ? where.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1 : 1;
     if (diagnostic.code === 2307) {
-      note('Types', `${message}; it has no contract in spec/contracts/, so its types go unchecked`, at, line);
+      note(
+        'Types',
+        `${message}; it has no contract in spec/contracts/, so every type taken from it is unchecked; say so in the summary`,
+        at,
+        line,
+      );
     } else if (where && pathKey(where.fileName) !== pathKey(contract)) {
       note('Types', `in a callee contract: ${message}`, at, line);
     } else {
@@ -198,7 +203,7 @@ async function checkTypes(contract, file) {
   }
 }
 
-function checkProvenance(exports, required) {
+function checkProvenance(exports, required, neededBy) {
   const file = path.join(packageRoot, PROVENANCE);
   const shown = PROVENANCE.split(path.sep).join('/');
   if (!fs.existsSync(file)) {
@@ -213,6 +218,7 @@ function checkProvenance(exports, required) {
   }
   const lineOf = (node) => text.slice(0, node?.range?.[0] ?? 0).split('\n').length;
   const names = new Set(exports.map((entry) => entry.name));
+  const exportsByName = new Map(exports.map((entry) => [entry.name, entry]));
   const recorded = new Set();
   for (const pair of doc.contents?.items ?? []) {
     const key = String(pair.key.value);
@@ -242,12 +248,21 @@ function checkProvenance(exports, required) {
         const target = resolver.resolve(String(reference), { file });
         if (!target.ok || !required.has(identity(target))) {
           error('Provenance', `${key}: ${reference} isn't a requirement in any slice`, shown, line);
+          continue;
+        }
+        const own = exportsByName.get(key)?.markers ?? [];
+        const marked = own.some((marker) => {
+          const at = resolver.resolve(marker.reference, { file: contractFile, line: marker.line, column: 1 });
+          return at.ok && identity(at) === identity(target);
+        });
+        if (!marked && own.length) {
+          error('Provenance', `${key}: ${reference} isn't one of the export's @spec markers`, shown, line);
         }
       }
     }
   }
   for (const entry of exports) {
-    if (!recorded.has(entry.name)) {
+    if (!recorded.has(entry.name) && !(entry.markers.length === 0 && neededBy.has(entry.name))) {
       error('Provenance', `export ${entry.name} has no entry`, shown, 1);
     }
   }
@@ -260,6 +275,7 @@ function checkProvenance(exports, required) {
 const contract = findContractFile(specDir);
 if (!contract) usage(`${folders[0]} holds no api.d.ts or api.md, nor a draft of one`);
 const file = label(contract);
+const contractFile = contract;
 const api = await readLibraryApi(contract);
 
 const findingsDir = path.join(packageRoot, 'findings');
@@ -316,7 +332,7 @@ for (const entry of api.exports) {
   else error('Nothing extra', message, file, entry.line);
 }
 
-checkProvenance(api.exports, required);
+checkProvenance(api.exports, required, neededBy);
 
 if (path.basename(contract).includes('.draft.')) note('Drafts', `${file} is a draft`, file, 1);
 

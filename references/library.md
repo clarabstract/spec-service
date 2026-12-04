@@ -19,7 +19,7 @@ The contract is annotated in place. Nothing else lists the exports or the requir
 
 In the doc comment, or the export's section:
 
-- One or two sentences on what it does, in terms a caller needs, never how.
+- One or two sentences on what it does, in terms a caller needs, never how. Markers on a class's or interface's members count for the export.
 - `@spec(<solution>:requirements.<group>.<name>)` for each requirement it serves, one per line. When it serves only part of a requirement and the rest is another component's or the caller's job, write `@spec(partly: "<solution>:requirements.<group>.<name>")`, and say in the doc comment what it leaves to whom.
 - `@throws` (or the language's equivalent) for each way it fails that a caller can tell apart and act on, with the condition. Failures a caller can't act on aren't listed.
 - Behaviour a caller depends on that the types don't show: ordering, idempotence, what happens on empty input, limits, whether it's safe to call concurrently. Only what some requirement or `uses` entry needs.
@@ -31,7 +31,7 @@ Types say everything they can. Prefer a precise type, such as a union of literal
 
 ## Conventions
 
-A library that implements or consumes the service framework, such as one that runs operations, maps errors to a protocol or reads the framework's directives, uses the framework's names and shapes for roles, errors, effects, scalars and directives. Take them from `spec/conventions/` when it holds the framework's declarations. Otherwise use this skill's own [framework-declarations.graphql](framework-declarations.graphql) and the conventions in [operation-spec-format.md](operation-spec-format.md). Never invent a name or shape the conventions already give.
+A library that implements or consumes the service framework, such as one that runs operations, maps errors to a protocol or reads the framework's directives, uses the framework's names and shapes for roles, errors, effects, scalars and directives. Take them from `spec/conventions/` when it holds the framework's declarations. Otherwise use this skill's own [framework-declarations.graphql](framework-declarations.graphql) and the conventions in [operation-spec-format.md](operation-spec-format.md). Never invent a name or shape the conventions already give. Where they're silent or say a point is still open, such as scope names or a protocol's error codes, the value is yours to propose: record it as `own` and put it early in your questions, since every caller will depend on it.
 
 ## Step 3: find the exports
 
@@ -45,7 +45,7 @@ Start from each incoming connection's `uses`, the component's `owns`, and the st
 
 ## Provenance
 
-The record is `review/provenance.yaml` at the package root (see [SKILL.md](../SKILL.md#provenance-record)), keyed by export name. An export whose shape and values follow from its requirements alone is `from-solution`. An export where you chose something the requirements don't say, such as a status code table, a limit or a name, is `own`, or `built-on` when it extends what the person told you.
+The record is `review/provenance.yaml` at the package root (see [SKILL.md](../SKILL.md#provenance-record)), keyed by export name. An export whose behaviour and values follow from its requirements and the conventions is `from-solution`, even though you named it and chose its shape; its `requirements` match its `@spec` markers. An export where you chose a value or behaviour a caller would notice that neither says, such as a status code table, a limit or a scope name, is `own`, or `built-on` when it extends what the person told you. A helper type covered by the exports that use it needs no entry.
 
 ## Breaking changes
 
@@ -60,7 +60,7 @@ Run `npm ci` once in `scripts/`, then `node <skill>/scripts/check-library.mjs <s
 - **Documented:** every export has a doc comment.
 - **References:** every `@spec` marker sits on an export and resolves to a requirement of this component in some slice.
 - **Nothing extra:** every export carries a marker or is used by one that does.
-- **Provenance:** the record names every export, and only exports.
+- **Provenance:** the record names every export except helper types, and only exports, and a `from-solution` entry's requirements are among the export's markers.
 
 Coverage reports a requirement that's only ever served `partly` as a note, so the summary can say who serves the rest.
 
