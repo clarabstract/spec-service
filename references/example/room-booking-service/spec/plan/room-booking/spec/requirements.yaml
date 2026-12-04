@@ -1,0 +1,36 @@
+# Requirement statements of the room-booking solution, as its
+# statement script prints them. Statements only, never cases.
+access:
+  two-roles: >
+    Only facilities staff may add or remove rooms; any staff may
+    hold, confirm, cancel and view.
+book:
+  confirm: >
+    A held booking can be confirmed; a confirmed or cancelled one
+    can't be.
+  no-overlap: >
+    No two held or confirmed bookings of the same room overlap in
+    time, even when made at the same moment.
+  valid-slot: >
+    A booking ends after it starts and lasts at most a day.
+cancel:
+  until-start: >
+    A held or confirmed booking can be cancelled until it starts;
+    after that nothing can change it.
+integrations:
+  hold-then-plan: >
+    A room held in chat shows in that day's plan until it is
+    cancelled.
+rooms:
+  code-format: >
+    A room code is its floor and room number separated by a dot.
+  manage: >
+    Facilities staff can add a room, and remove one only while it
+    has no booking that hasn't started.
+  unique-code: >
+    Each room has a code no other room shares.
+view:
+  day-plan: >
+    Staff can see a room's bookings for a day with their statuses.
+  free-rooms: >
+    Staff can find the rooms free for a given slot.

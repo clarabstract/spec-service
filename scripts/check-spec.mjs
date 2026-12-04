@@ -1235,6 +1235,16 @@ function describeTarget(target) {
   if (folder === 'requirements' && isFile && target.file.endsWith('.feature')) {
     return { kind: 'requirement' };
   }
+  // A slice holds its statements in one requirements.yaml, keyed by
+  // group and then name, as the statement script prints them.
+  if (
+    folder === 'requirements' &&
+    target.kind === 'key' &&
+    path.basename(target.file, path.extname(target.file)).replace(/\.draft$/, '') === 'requirements' &&
+    rest.length === 1
+  ) {
+    return { kind: 'requirement' };
+  }
   if (folder === 'model-providers' && isFile && rest.length === 0) {
     return { kind: 'provider', name };
   }

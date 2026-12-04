@@ -31,7 +31,7 @@ Only the component's own folder. You never open a solution folder, even if you k
 
 - **`spec/plan/<solution>/`, one folder per solution that uses the component.** Each is a slice of that solution's plan, copied in for you, laid out like a cut-down solution folder so references resolve as usual:
   - `spec/solution-spec.yaml` holds the solution's `problem`, `budget`, `stakes`, constraints and no-gos, this component's entry (its only component), and the connections to or from it. A connection's other end names a component that isn't in the slice. That's expected.
-  - `spec/requirements/<group>/<name>.feature` holds one file per requirement on this component, with its `Feature:` line and statement only, never cases.
+  - `spec/requirements.yaml` holds the statements of the requirements on this component, keyed by group and then name, as the plan's statement script prints them. It never holds cases.
   - `spec/model-providers/` holds any provider specs a service needs.
 
   `spec-locations.yaml` at the package root maps each solution's name to its slice, such as `room-booking: spec/plan/room-booking`. Requirements are referenced as `<solution>:requirements.<group>.<name>`. Never edit a slice, and never point `spec-locations.yaml` at a solution folder.
