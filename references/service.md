@@ -2,7 +2,7 @@
 
 How [SKILL.md](../SKILL.md)'s flow applies to a component of kind `service`. The contract is one entity spec per entity the service owns, a scalar spec for each value with rules of its own, a value type spec for each compound value such as money or an address, and one GraphQL schema holding every operation. There's no separate service-level file. The service's purpose and what it doesn't do become the `schema` description, which later becomes the MCP server's instructions to its callers.
 
-The formats are [entity-spec-format.md](entity-spec-format.md) (read it before step 3) and [operation-spec-format.md](operation-spec-format.md) (read it before drafting operations). [framework-declarations.graphql](framework-declarations.graphql) is what the framework merges into every schema. Never repeat its declarations in an app schema. [example/](example/) shows a finished service spec. It shows the shape, so don't borrow its entities or operations.
+The formats are [entity-spec-format.md](entity-spec-format.md) (read it before step 3) and [operation-spec-format.md](operation-spec-format.md) (read it before drafting operations). [framework-declarations.graphql](framework-declarations.graphql) is what the framework merges into every schema. Never repeat its declarations in an app schema. [example/](example/) shows a finished service spec: `room-booking-service/` with its slice in `spec/plan/room-booking/`, cut from the solution in `room-booking/`. It shows the shape, so don't borrow its entities or operations.
 
 ## Files
 
@@ -21,7 +21,7 @@ Find the entities in each slice's `owns`. An entity is a business concept with i
 
 ## Step 4: draft
 
-**Entities, scalars and value types,** in the entity format. Leave out defaults and anything the name already says. Declare a property's `sensitivity` whenever it isn't `none`, with a `sensitivity-category` for `personal` and `sensitive`. The stricter level wins, and free text gets the level of the worst thing it's likely to hold. A property with `set-by: ai` names its `provider` and `inputs`. The provider must be one a slice's `model-providers/` already approves for every input's level, referenced as `<solution>:model-providers.<name>`. If none fits, ask the person which provider to use, or whether to leave the property out. Never invent one, and never write a provider spec.
+**Entities, scalars and value types,** in the entity format. Leave out defaults and anything the name already says. Declare a property's `sensitivity` whenever it isn't `none`, with a `sensitivity-category` for `personal` and `sensitive`. The stricter level wins, and free text gets the level of the worst thing it's likely to hold. A property with `set-by: ai` names its `provider` and `inputs`. The provider must be one a slice's `spec/model-providers/` already approves for every input's level, referenced as `<solution>:model-providers.<name>`. If none fits, ask the person which provider to use, or whether to leave the property out. Never invent one, and never write a provider spec.
 
 **Operations,** in the operation format. Write at least one per capability in an incoming connection's `uses`, plus any a requirement needs that no connection names. Each operation is a command (a `Mutation` field) or a query (a `Query` field). Write one mutation per transition. Get-by-ID and list queries are written like any other operation, and only when a `uses` entry or a requirement needs them. An operation that calls a model itself carries `@calls(provider:, sends:)`. It's rare, since most AI sits in skills.
 
@@ -67,7 +67,7 @@ Removing or renaming an operation, field, enum value or state, rejecting somethi
 
 ## Checks
 
-Run `npm ci` once in `scripts/`, then `node <skill>/scripts/check-spec.mjs <spec folder> --component <solution>:solution-spec.components.<key>`, adding `--modify` for a change. The spec folder has to be named `spec`. The checker prints one line per finding, `CHECK: message (file:line)`, errors first and then notes, and exits 1 on any error. A `.draft.` file shadows its final namesake. An empty entity, scalar or value type draft removes its final.
+Run `npm ci` once in `scripts/`, then `node <skill>/scripts/check-spec.mjs <spec folder> --slices`, adding `--modify` for a change. `--slices` checks against every slice in `spec/plan/`. (`--component <solution>:solution-spec.components.<key>`, which may be repeated, checks against a named component instead. It's kept for specs written before slices.) The spec folder has to be named `spec`. The checker prints one line per finding, `CHECK: message (file:line)`, errors first and then notes, and exits 1 on any error. A `.draft.` file shadows its final namesake. An empty entity, scalar or value type draft removes its final.
 
 Beyond the shared checks in SKILL.md, it checks:
 
@@ -79,5 +79,3 @@ Beyond the shared checks in SKILL.md, it checks:
 - **Mirrors:** every app enum other than `Role` mirrors its lifecycle or `one-of` property, and a value type's object and input types mirror its parts.
 - **Operations:** every root field has a description, `@allow` and one `@spec` with `serves`. Every mutation has `@effect`. Every transition without `after` is performed by exactly one mutation. A mutation that removes a record or moves one into a final state is `DESTRUCTIVE`. No input maps to a system-set, calculated or lifecycle-typed property.
 - **Model calls:** every provider resolves, approves every input's level, never receives `secret`, and isn't past `approval.review-by`.
-
-Not yet updated for slices: the checker still finds the plan through `spec-locations.yaml`, and reads the solution's `findings/`, the `Feature:` lines of its requirement files and its `model-providers/`. It has to read `spec/plan/<solution>/` and the package's `findings/` instead, and run coverage over every slice. Until then, run it only against the bundled example.

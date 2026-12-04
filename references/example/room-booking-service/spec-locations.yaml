@@ -1,2 +1,2 @@
-room-booking: ../room-booking
+room-booking: spec/plan/room-booking
 contact-formats: ../contact-formats

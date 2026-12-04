@@ -29,7 +29,12 @@ Any other kind: stop and say so. A new kind is a change to this skill.
 
 Only the component's own folder. You never open a solution folder, even if you know where one is, because solution folders hold holdout test cases that must not shape the contract.
 
-- **`spec/plan/<solution>/`, one folder per solution that uses the component.** Each is a slice of that solution's plan, copied in for you: `component.yaml` (the component's entry, its connections, and the solution's `stakes`, `budget`, constraints and no-gos) and `requirements.txt` (the statements of the requirements listed on this component, keyed `group.name`). Requirements are referenced as `<solution>:requirements.<group>.<name>`. Never edit a slice.
+- **`spec/plan/<solution>/`, one folder per solution that uses the component.** Each is a slice of that solution's plan, copied in for you, laid out like a cut-down solution folder so references resolve as usual:
+  - `spec/solution-spec.yaml` holds the solution's `problem`, `budget`, `stakes`, constraints and no-gos, this component's entry (its only component), and the connections to or from it. A connection's other end names a component that isn't in the slice. That's expected.
+  - `spec/requirements/<group>/<name>.feature` holds one file per requirement on this component, with its `Feature:` line and statement only, never cases.
+  - `spec/model-providers/` holds any provider specs a service needs.
+
+  `spec-locations.yaml` at the package root maps each solution's name to its slice, such as `room-booking: spec/plan/room-booking`. Requirements are referenced as `<solution>:requirements.<group>.<name>`. Never edit a slice, and never point `spec-locations.yaml` at a solution folder.
 - **The existing contract** in `spec/`, if there is one. It's authoritative for the component.
 - **`spec/contracts/<callee>/`:** the contracts of components this one calls, copied in.
 - **`findings/`** at the package root. If it holds anything, the component isn't ready to spec: stop and say so.
@@ -94,6 +99,7 @@ The finding is carried to that solution's planner. Once its plan is revised and 
 - **Coverage:** every requirement in every slice is served by something in the contract.
 - **Nothing extra:** everything in the contract serves at least one requirement in some slice. Under `modify` this is a note, not an error.
 - **References resolve,** including `<solution>:requirements.…` against the slices.
+- **Slices:** each slice names its own solution and only this component, and resolves to itself, not to the solution folder it was cut from.
 - **Findings:** the package's `findings/` is empty or absent.
 - **Width:** contract lines stay within 70 columns, except a URL or a reference on a line of its own.
 
