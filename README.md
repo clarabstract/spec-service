@@ -46,7 +46,7 @@ The skill follows the [Agent Skills format](https://agentskills.io/specification
 
 Ask your agent to write the spec for a service in a solution spec, and give it the solution folder and the component key.
 
-- It asks questions one at a time, each with a recommendation, and only when the answer could change the spec. When the stakes are high and an entity's change history or retention would matter, that's one of the questions
+- It asks questions in batches, numbered, each with a recommendation, and only when the answer could change the spec. Where a common standard gives the answer, such as an HTTP status code, it picks it and lists it as a provisional decision instead. When the stakes are high and an entity's change history or retention would matter, that's one of the questions
 - It asks for the service's `spec/` folder and writes every file as a draft, `schema.draft.graphql` and `<entity>.draft.yaml`, with `framework.graphql` beside them, then summarises for your approval: the operations, the entities, which requirement each operation, rule and transition serves, the checker's output, what was left out and why, and every inference and provisional decision
 - Once you approve, it renames the drafts to their final names, runs the checker again, and reports what the spec doesn't show: each inference with its requirement and a `path:line` citation into the written files
 - You read the schema first, then the entity specs, and start test writing in a new session
@@ -54,6 +54,10 @@ Ask your agent to write the spec for a service in a solution spec, and give it t
 - For a component with `action: modify`, it reads the existing `spec/` in full and writes only the files the component's `changes` touches. If `spec/` is tracked by git, it edits them in place so you review the change with `git diff`, asking you first if any of them has uncommitted changes; otherwise it writes them as `.draft.` siblings, with an empty draft marking a file the change removes. It shows the diff per file and whether the change breaks callers, against what the plan says. If it does and the plan said it wouldn't, it stops and sends you back to the planner
 
 `scripts/check-spec.mjs` runs the mechanical checks on the drafts and again on the final files: the schema parses with the framework declarations merged in, every reference resolves to the right kind of thing, in this spec, in the solution or in another package, every file has only its allowed fields, names don't clash, every operation names its roles and the requirements it serves, every model call names an approved provider, every requirement on the component is served and nothing is unserved, and lines stay within 70 columns. Three checks stay with the agent: that every capability a caller uses exists as an operation, that nothing contradicts `does-not` or a no-go, and that a mock built from the schema could stand in for the service.
+
+For a library, `scripts/check-library.mjs` does the same job for the API declaration file: it type-checks it against the contracts of the packages it calls, checks every `@spec(...)` marker resolves to a requirement on the component, that every requirement is served (fully or `partly`), that every export serves one or is used by one that does, and that the provenance record names every export. `scripts/list-exports.mjs` derives the list of exports and the requirements each serves from the markers, as text or `--json`.
+
+Every run also writes `review/provenance.yaml` at the package root: where each item came from (the plan, the person, or the agent alone), so a reviewer can find the agent's own decisions.
 
 ## Versions
 

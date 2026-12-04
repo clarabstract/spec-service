@@ -6,6 +6,7 @@
   "dependencies": {
     "graphql": "^16.9",
     "spec-links": "github:clarabstract/spec-links#v0.1",
+    "typescript": "^5.9.3",
     "yaml": "^2.6"
   }
 }

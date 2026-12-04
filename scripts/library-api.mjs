@@ -1,0 +1,211 @@
+// Reads a library contract and lists its exports, each with the
+// @spec markers written on it. The contract is annotated in place, so
+// this list is derived, never written by hand.
+//
+// A TypeScript contract (api.d.ts) is parsed with the TypeScript
+// compiler. Any other contract (api.md) has one `## <export>` section
+// per export, and a marker belongs to the section it sits in.
+//
+// A marker is `@spec(<reference>)` when the export serves the
+// requirement, or `@spec(partly: "<reference>")` when it serves part of
+// it and the rest is left to another component or to callers.
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { findSpecMarkers, withoutByteOrderMark } from 'spec-links';
+
+const PARTLY = /^\s*partly\s*:/;
+
+/** The contract file in a spec folder: a draft shadows its final. */
+export function findContractFile(specDir) {
+  for (const base of ['api.draft.d.ts', 'api.d.ts', 'api.draft.md', 'api.md']) {
+    const file = path.join(specDir, base);
+    if (fs.existsSync(file)) return file;
+  }
+  return null;
+}
+
+/** 1-based line of an offset. */
+function lineAt(text, offset) {
+  let line = 1;
+  for (let i = 0; i < offset && i < text.length; i += 1) {
+    if (text.charCodeAt(i) === 10) line += 1;
+  }
+  return line;
+}
+
+/**
+ * Every marker in the text, as { reference, partly, line, start }.
+ * `partly` is read from the marker's own brackets.
+ */
+export function readMarkers(text) {
+  const markers = [];
+  const opening = /@spec\(([^()]*)\)/g;
+  for (const match of text.matchAll(opening)) {
+    const partly = PARTLY.test(match[1]);
+    for (const found of findSpecMarkers(match[0])) {
+      const start = match.index + found.start;
+      markers.push({
+        reference: found.text,
+        partly,
+        line: lineAt(text, start),
+        start,
+      });
+    }
+  }
+  return markers;
+}
+
+/**
+ * Reads a contract. Returns { file, language, text, exports,
+ * strayMarkers, problems }, where each export is { name, kind, line,
+ * documented, markers, uses } and `uses` lists the names its
+ * declaration mentions, so a helper type can be traced to the exports
+ * that need it.
+ */
+export async function readLibraryApi(file) {
+  const text = withoutByteOrderMark(fs.readFileSync(file, 'utf8'));
+  return file.endsWith('.md') ? readMarkdownApi(file, text) : readTypeScriptApi(file, text);
+}
+
+function readMarkdownApi(file, text) {
+  const exports = [];
+  const headings = [...text.matchAll(/^## +`?([^`\n]+?)`?\s*$/gm)];
+  headings.forEach((heading, index) => {
+    const start = heading.index;
+    const end = index + 1 < headings.length ? headings[index + 1].index : text.length;
+    const body = text.slice(start, end);
+    exports.push({
+      name: heading[1].trim(),
+      kind: 'section',
+      line: lineAt(text, start),
+      documented: body.split('\n').slice(1).some((line) => line.trim() !== ''),
+      markers: readMarkers(body).map((marker) => ({
+        ...marker,
+        line: lineAt(text, start + marker.start),
+      })),
+      uses: [],
+    });
+  });
+  const firstSection = headings.length ? headings[0].index : text.length;
+  const strayMarkers = readMarkers(text.slice(0, firstSection));
+  return { file, language: 'markdown', text, exports, strayMarkers, problems: [] };
+}
+
+async function readTypeScriptApi(file, text) {
+  const ts = (await import('typescript')).default;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const problems = source.parseDiagnostics.map((diagnostic) => ({
+    message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
+    line: lineAt(text, diagnostic.start ?? 0),
+  }));
+
+  const isExported = (node) =>
+    ts.canHaveModifiers(node) &&
+    (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
+
+  const kindOf = (node) => {
+    if (ts.isFunctionDeclaration(node)) return 'function';
+    if (ts.isClassDeclaration(node)) return 'class';
+    if (ts.isInterfaceDeclaration(node)) return 'interface';
+    if (ts.isTypeAliasDeclaration(node)) return 'type';
+    if (ts.isEnumDeclaration(node)) return 'enum';
+    if (ts.isVariableStatement(node)) return 'const';
+    if (ts.isModuleDeclaration(node)) return 'namespace';
+    return 'other';
+  };
+
+  const namesOf = (node) => {
+    if (ts.isVariableStatement(node)) {
+      return node.declarationList.declarations.map((d) => d.name.getText(source));
+    }
+    return node.name ? [node.name.getText(source)] : ['default'];
+  };
+
+  // The names a declaration mentions in types and values it refers to.
+  const mentioned = (node) => {
+    const names = new Set();
+    const visit = (child) => {
+      if (ts.isTypeReferenceNode(child)) names.add(child.typeName.getText(source).split('.')[0]);
+      else if (ts.isExpressionWithTypeArguments(child)) {
+        names.add(child.expression.getText(source).split('.')[0]);
+      } else if (ts.isTypeQueryNode(child)) names.add(child.exprName.getText(source).split('.')[0]);
+      ts.forEachChild(child, visit);
+    };
+    ts.forEachChild(node, visit);
+    return names;
+  };
+
+  // Several statements can share a name (function overloads, a merged
+  // interface): they count as one export, from the first one's line.
+  const byName = new Map();
+  const claimed = [];
+  for (const statement of source.statements) {
+    if (!isExported(statement)) continue;
+    const start = statement.getFullStart();
+    const body = text.slice(start, statement.getEnd());
+    const docs = ts.getJSDocCommentsAndTags(
+      ts.isVariableStatement(statement) ? statement.declarationList.declarations[0] : statement,
+    );
+    const documented = docs.length > 0 || /\/\*\*[\s\S]*?\*\//.test(text.slice(start, statement.getStart()));
+    const markers = readMarkers(body).map((marker) => ({
+      ...marker,
+      line: lineAt(text, start + marker.start),
+    }));
+    claimed.push([start, statement.getEnd()]);
+    const uses = mentioned(statement);
+    for (const name of namesOf(statement)) {
+      const existing = byName.get(name);
+      if (existing) {
+        existing.documented ||= documented;
+        existing.markers.push(...markers);
+        for (const use of uses) existing.uses.add(use);
+        continue;
+      }
+      byName.set(name, {
+        name,
+        kind: kindOf(statement),
+        line: lineAt(text, statement.getStart()),
+        documented,
+        markers,
+        uses: new Set(uses),
+      });
+    }
+  }
+  const exports = [...byName.values()].map((entry) => ({
+    ...entry,
+    uses: [...entry.uses].filter((name) => name !== entry.name && byName.has(name)),
+  }));
+  const strayMarkers = readMarkers(text).filter(
+    (marker) => !claimed.some(([from, to]) => marker.start >= from && marker.start < to),
+  );
+  return { file, language: 'typescript', text, exports, strayMarkers, problems };
+}
+
+/**
+ * For each export without a marker of its own, the cited exports that
+ * reach it through their declarations. An export no cited export
+ * reaches is extra.
+ */
+export function traceHelpers(exports) {
+  const cited = exports.filter((entry) => entry.markers.length > 0);
+  const byName = new Map(exports.map((entry) => [entry.name, entry]));
+  const reachedBy = new Map();
+  for (const root of cited) {
+    const seen = new Set([root.name]);
+    const queue = [...root.uses];
+    while (queue.length) {
+      const name = queue.shift();
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const entry = byName.get(name);
+      if (!entry) continue;
+      if (entry.markers.length === 0) {
+        if (!reachedBy.has(name)) reachedBy.set(name, []);
+        reachedBy.get(name).push(root.name);
+      }
+      queue.push(...entry.uses);
+    }
+  }
+  return reachedBy;
+}

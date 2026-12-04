@@ -36,7 +36,8 @@ Only the component's own folder. You never open a solution folder, even if you k
 
   `spec-locations.yaml` at the package root maps each solution's name to its slice, such as `room-booking: spec/plan/room-booking`. Requirements are referenced as `<solution>:requirements.<group>.<name>`. Never edit a slice, and never point `spec-locations.yaml` at a solution folder.
 - **The existing contract** in `spec/`, if there is one. It's authoritative for the component.
-- **`spec/contracts/<callee>/`:** the contracts of components this one calls, copied in.
+- **`spec/contracts/<callee>/`:** the contracts of components this one calls, copied in. If a callee has no contract yet, its built declaration files can stand in for one, copied in the same way. Say so in the summary.
+- **`spec/conventions/`:** conventions the component must follow, copied in, such as the service framework's declarations. Where a kind's reference names a default for a convention, such as this skill's own framework declarations, the default applies when this folder doesn't hold that convention.
 - **`findings/`** at the package root. If it holds anything, the component isn't ready to spec: stop and say so.
 
 If something you need isn't there, such as a slice, a callee's contract or a model provider spec, stop and say what's missing. Don't go looking for it outside the folder.
@@ -45,7 +46,7 @@ If something you need isn't there, such as a slice, a callee's contract or a mod
 
 If the component's folder or its key is missing, ask for them before reading anything.
 
-1. **Read the slices.** For each solution, take the component's entry, its connections, `stakes`, `budget`, constraints, no-gos and its requirement statements. The rest of each solution is context, not scope. The highest `stakes` across the slices applies.
+1. **Read the slices.** For each solution, take the component's entry (its `owns` is the best checklist of what the contract must cover), its connections, `stakes`, `budget`, constraints, no-gos and its requirement statements. The rest of each solution is context, not scope. The highest `stakes` across the slices applies.
 
 2. **Check it applies.** The kind must be one of the four above. Then decide the action:
    - **`build`:** no contract exists yet. If one does, the component should have been `modify`: stop and say so.
@@ -55,11 +56,11 @@ If the component's folder or its key is missing, ask for them before reading any
 
 4. **Draft the contract** in the kind's format. Every item cites the requirements it serves. Every capability in an incoming connection's `uses` exists. Nothing appears that no requirement, in any slice, asks for.
 
-5. **Write the drafts and run the checks.** Write every file as a draft (`<name>.draft.<ext>` beside its final name, as the kind's reference lists). Run the checker and fix what it finds, then go through the checks it can't run (see [Checks](#checks)).
+5. **Write the drafts and run the checks.** Write every file as a draft (`<name>.draft.<ext>` beside its final name, as the kind's reference lists), and write the [provenance record](#provenance-record). Run the kind's check script and fix what it finds, then go through the checks it can't run (see [Checks](#checks)).
 
-6. **Summarise and wait for approval.** Refer to the drafts by path rather than pasting them, and cover: what the contract offers, and which requirement each part serves, by solution; the checker's output; what you left out and why; every inference and provisional decision; and anything unresolved. The kind's reference adds what else its summary needs. The contract files hold only what was approved: no decisions log, no open questions, no why. If the person objects, go back to the earliest step affected.
+6. **Summarise and wait for approval.** Refer to the drafts by path rather than pasting them, and cover: what the contract offers, and which requirement each part serves, by solution; the checker's output; what you left out and why; every inference; the provisional decisions, which are the items recorded as `own` or `built-on` in the provenance record, each with your recommendation; and anything unresolved. The kind's reference adds what else its summary needs. The contract files hold only what was approved: no decisions log, no open questions, no why. If the person objects, go back to the earliest step affected.
 
-7. **Write the files.** On approval, rename each draft to its final name and run the checker again.
+7. **Write the files.** On approval, rename each draft to its final name and run the checker again. A provisional decision the person changed becomes `told`, with their words.
 
 8. **Report what the contract doesn't show:** each inference, with its requirement and a `path:line` citation into the written files.
 
@@ -81,6 +82,28 @@ Either way:
 - Write only the files you change, add or remove. If `spec/` is tracked by git, edit in place so the person reviews a diff, after asking about any uncommitted changes to those files. Otherwise write `.draft.` siblings, with an empty draft marking a removed file.
 - The summary shows the change per file, where to see it (`git diff`, or the drafts), the breaking verdict and its version effect, and every inference. On approval, rename any drafts over their finals. If the change is dropped, undo it.
 
+## Provenance record
+
+Every item you write gets an entry in `review/provenance.yaml` at the package root, saying where it came from, so a reviewer can tell what the person decided from what you decided alone. Write each entry when you write the item, never from memory afterwards. Keys are the kind's items: an export name for a library, an entity or operation path for a service. The kind's reference says which.
+
+| `origin` | Means | Also records |
+| --- | --- | --- |
+| `from-solution` | It follows from the slices alone | `requirements`: the requirement references it comes from |
+| `told` | The person decided it | `quote`: their words, short; `date` |
+| `built-on` | You extended something the person decided | `on`: the `told` entry's key; `added`: what you added |
+| `own` | You decided it alone | nothing more |
+
+```yaml
+OUTCOME_CODES:
+  origin: own
+Caller:
+  origin: from-solution
+  requirements:
+    - framework-runtime:requirements.auth.caller-from-token
+```
+
+An item whose requirements say what it is but not every value in it, such as a table of codes, is `own`. Claim `told` only with a quote that covers the whole item. When the item changes, change its entry; when it's removed, remove the entry.
+
 ## Findings
 
 When speccing shows that a slice is wrong, write a short Markdown file in the package's `findings/` and stop. It names the solution whose slice it's about, the requirement or part of the component entry by reference, what you found with a `path:line` citation, and a suggested change. Common kinds:
@@ -94,14 +117,14 @@ The finding is carried to that solution's planner. Once its plan is revised and 
 
 ## Checks
 
-`scripts/check-spec.mjs` runs the mechanical checks for each kind. The kind's reference lists them, and how to run it. Every kind shares these:
+Each kind's reference names its check script, what it checks, and how to run it. Every kind shares these:
 
-- **Coverage:** every requirement in every slice is served by something in the contract.
+- **Coverage:** every requirement in every slice is served by something in the contract. An item can serve a requirement only partly, when the rest is another component's or the caller's job; the summary then says who serves the rest.
 - **Nothing extra:** everything in the contract serves at least one requirement in some slice. Under `modify` this is a note, not an error.
 - **References resolve,** including `<solution>:requirements.…` against the slices.
 - **Slices:** each slice names its own solution and only this component, and resolves to itself, not to the solution folder it was cut from.
 - **Findings:** the package's `findings/` is empty or absent.
-- **Width:** contract lines stay within 70 columns, except a URL or a reference on a line of its own.
+- **Width:** contract lines stay within 70 columns, except a URL, or a reference or a `@spec(...)` marker on a line of its own.
 
 Nothing enforces these except you:
 
@@ -111,10 +134,11 @@ Nothing enforces these except you:
 
 ## Asking questions
 
-Questions aren't a step. Ask as soon as an answer could change the contract, at any stage, and go back to an earlier step if it does.
+Questions aren't a step. Collect them as they come up, and ask as soon as an answer could change the contract, at any stage, going back to an earlier step if it does.
 
-- Ask one at a time, each with a recommendation, so answering is cheap.
-- Only ask if the answer could change the contract.
-- Ask about hard-to-reverse choices first: identity, names callers will depend on, what's final.
-- Look up what the slices or the existing contract already say, rather than asking.
-- Don't seek approval while an answer that could change the contract is missing, and don't pick a default for the person.
+- Ask in batches: everything you can ask at that point, in one message, numbered, each with a recommendation, so the person can answer "all as recommended" or change only the ones they disagree with.
+- Put hard-to-reverse choices first: identity, names callers will depend on, what's final. Ask those on their own, before drafting around them, when the rest of the draft depends on them.
+- Only ask if the answer could change the contract. Look up what the slices, the conventions or the existing contract already say, rather than asking.
+- Where a widely used standard gives the answer, such as an HTTP status code or a common limit, pick it yourself. Record it as `own` and list it among the provisional decisions rather than asking.
+- Don't seek approval while an answer that could change the contract is missing, and don't pick a default for the person except as above.
+- If nobody can answer, such as in an unattended run, stop at step 6: write the drafts, the provenance record and the summary with the questions in it, and don't write the final files.

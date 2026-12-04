@@ -61,6 +61,10 @@ Every entity belongs to a tenant by default, including in a single-user service.
 
 The five sensitivity levels and what the framework does with each are in the entity format.
 
+## Provenance
+
+Keys in the [provenance record](../SKILL.md#provenance-record) are the references the items are written with: an entity, scalar or value type (`entities.booking`), one of its rules, lifecycles or definitions (`entities.booking.rules.no-overlap`), and an operation or error type in the schema (`schema.Mutation.bookRoom`). The checker doesn't read the record yet.
+
 ## Breaking changes
 
 Removing or renaming an operation, field, enum value or state, rejecting something previously accepted, or tightening a rule is major. Additions only are minor. The additive alternative is a new field or operation, with the old one marked `@deprecated(reason:)`.

@@ -1,5 +1,7 @@
 # Library contracts
 
+**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.3/references/library.md`
+
 How [SKILL.md](../SKILL.md)'s flow applies to a component of kind `library`. The contract is the library's public API: every export a caller can use, its types, what it does, and how it fails. How it's implemented isn't part of it.
 
 ## Files
@@ -7,31 +9,43 @@ How [SKILL.md](../SKILL.md)'s flow applies to a component of kind `library`. The
 Use the language's own declaration form where it has one, so tools can read it and diff it:
 
 - **TypeScript or JavaScript:** `spec/api.d.ts`. One declaration per export, each with a doc comment.
-- **Anything else:** `spec/api.md`, with one section per export: its signature in the language's syntax, then the same tags as below, written as a list.
+- **Anything else:** `spec/api.md`, with one `## <export>` section per export: its signature in the language's syntax, then the same tags as below, written as a list.
 
-The first line is a comment linking to the tagged version of this reference the contract was written against. Drafts are `api.draft.d.ts` or `api.draft.md`.
+The first line is a comment holding this version's link, above. Drafts are `api.draft.d.ts` or `api.draft.md`.
+
+The contract is annotated in place. Nothing else lists the exports or the requirements they serve: `scripts/list-exports.mjs` derives that list from the contract whenever someone needs it, and `--json` gives it to tools such as a review viewer.
 
 ## What each export says
 
 In the doc comment, or the export's section:
 
 - One or two sentences on what it does, in terms a caller needs, never how.
-- `@spec <solution>:requirements.<group>.<name>` for each requirement it serves, one per line.
+- `@spec(<solution>:requirements.<group>.<name>)` for each requirement it serves, one per line. When it serves only part of a requirement and the rest is another component's or the caller's job, write `@spec(partly: "<solution>:requirements.<group>.<name>")`, and say in the doc comment what it leaves to whom.
 - `@throws` (or the language's equivalent) for each way it fails that a caller can tell apart and act on, with the condition. Failures a caller can't act on aren't listed.
 - Behaviour a caller depends on that the types don't show: ordering, idempotence, what happens on empty input, limits, whether it's safe to call concurrently. Only what some requirement or `uses` entry needs.
 - `@deprecated <what to use instead>` when it's on its way out.
 
+A helper type that exists only to type another export, such as an options object or a result union, needs no `@spec` of its own. It's covered by the exports that use it. An export that no cited export uses and that serves no requirement is "nothing extra".
+
 Types say everything they can. Prefer a precise type, such as a union of literals, a branded ID or a readonly array, to a sentence. Options objects list every option with its default.
+
+## Conventions
+
+A library that implements or consumes the service framework, such as one that runs operations, maps errors to a protocol or reads the framework's directives, uses the framework's names and shapes for roles, errors, effects, scalars and directives. Take them from `spec/conventions/` when it holds the framework's declarations. Otherwise use this skill's own [framework-declarations.graphql](framework-declarations.graphql) and the conventions in [operation-spec-format.md](operation-spec-format.md). Never invent a name or shape the conventions already give.
 
 ## Step 3: find the exports
 
-Start from each incoming connection's `uses`, and the statements on the component. Each capability a caller uses becomes one export, or a small group where the language's idiom calls for it (a class with methods, a factory and the object it returns). Shared types callers need to name are exports too. Nothing else is exported: an export no requirement needs is "nothing extra".
+Start from each incoming connection's `uses`, the component's `owns`, and the statements on the component. Each capability a caller uses becomes one export, or a small group where the language's idiom calls for it (a class with methods, a factory and the object it returns). Shared types callers need to name are exports too. Nothing else is exported.
 
 ## Step 6: what the summary adds
 
-- Each export with its requirements, its errors, and any behaviour the types don't show.
-- What the library deliberately leaves to callers.
-- Implementation choices the slices leave open that a caller would notice, such as defaults, limits and header names. A choice is either fixed in the contract or listed as unresolved. It's never left for the builder to decide quietly.
+- The derived export list (`node scripts/list-exports.mjs <spec folder>`), with each export's errors and any behaviour the types don't show.
+- What the library deliberately leaves to callers or other components, including the rest of each requirement it serves only partly.
+- Implementation choices the slices leave open that a caller would notice, such as defaults, limits and header names. A choice is either fixed in the contract and recorded as `own` in the provenance record, or listed as unresolved. It's never left for the builder to decide quietly.
+
+## Provenance
+
+The record is `review/provenance.yaml` at the package root (see [SKILL.md](../SKILL.md#provenance-record)), keyed by export name. An export whose shape and values follow from its requirements alone is `from-solution`. An export where you chose something the requirements don't say, such as a status code table, a limit or a name, is `own`, or `built-on` when it extends what the person told you.
 
 ## Breaking changes
 
@@ -39,12 +53,18 @@ Major: removing or renaming an export or an option, adding a required parameter,
 
 ## Checks
 
-The checker doesn't cover libraries yet. Until it does, check by hand, beyond the shared checks in SKILL.md:
+Run `npm ci` once in `scripts/`, then `node <skill>/scripts/check-library.mjs <spec folder>` (add `--modify` for a change). It checks, beyond the shared checks in SKILL.md:
 
-- The declaration file parses, for example with `tsc --noEmit spec/api.d.ts`.
-- Every export has a doc comment with at least one `@spec`.
-- Every `@spec` names a requirement in some slice.
-- For a change, a declaration diff (such as API Extractor's report) agrees with your breaking verdict.
+- **Format link:** line 1 links to a tagged version of this reference.
+- **Parses** and, for TypeScript, **Types:** the contract type-checks in strict mode. Each folder in `spec/contracts/<callee>/` stands in for the package of that name, through its `api.d.ts` or `index.d.ts`. An import of a package with no contract there is a note, and its types go unchecked. Don't write stubs for it.
+- **Documented:** every export has a doc comment.
+- **References:** every `@spec` marker sits on an export and resolves to a requirement of this component in some slice.
+- **Nothing extra:** every export carries a marker or is used by one that does.
+- **Provenance:** the record names every export, and only exports.
+
+Coverage reports a requirement that's only ever served `partly` as a note, so the summary can say who serves the rest.
+
+By hand: for a change, a declaration diff (such as API Extractor's report) agrees with your breaking verdict.
 
 ## Fake
 
