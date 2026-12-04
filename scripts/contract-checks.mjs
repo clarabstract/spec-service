@@ -14,8 +14,6 @@ const SPEC_FOLDER = 'spec';
 const PLAN_FOLDER = 'plan';
 const ORIGINS = ['told', 'built-on', 'own', 'from-solution'];
 const PROVENANCE = path.join('review', 'provenance.yaml');
-const PARTLY = /^\s*partly\s*:/;
-
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 /** 1-based line of an offset. */
@@ -33,15 +31,12 @@ export function lineAt(text, offset) {
  * served only in part.
  */
 export function readMarkers(text, findSpecMarkers) {
-  const markers = [];
-  for (const match of text.matchAll(/@spec\(([^()]*)\)/g)) {
-    const partly = PARTLY.test(match[1]);
-    for (const found of findSpecMarkers(match[0])) {
-      const start = match.index + found.start;
-      markers.push({ reference: found.text, partly, line: lineAt(text, start), start });
-    }
-  }
-  return markers;
+  return findSpecMarkers(text).map((found) => ({
+    reference: found.text,
+    partly: found.argument === 'partly',
+    line: lineAt(text, found.start),
+    start: found.start,
+  }));
 }
 
 /**

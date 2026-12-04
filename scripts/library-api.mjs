@@ -3,8 +3,12 @@
 // this list is derived, never written by hand.
 //
 // A TypeScript contract (api.d.ts) is parsed with the TypeScript
-// compiler. Any other contract (api.md) has one `## <export>` section
-// per export, and a marker belongs to the section it sits in.
+// compiler, which names the exports and where each is declared.
+// spec-links finds the comments holding markers and the line each
+// annotates; a comment's markers belong to the export declared there,
+// a member's doc comment included. Any other contract (api.md) has one
+// `## <export>` section per export, and a marker belongs to the
+// section it sits in.
 //
 // A marker is `@spec(<reference>)` when the export serves the
 // requirement, or `@spec(partly: "<reference>")` when it serves part of
@@ -12,9 +16,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { findSpecMarkers, withoutByteOrderMark } from 'spec-links';
-
-const PARTLY = /^\s*partly\s*:/;
+import { findAnnotatedComments, findSpecMarkers, withoutByteOrderMark } from 'spec-links';
 
 /** The contract file in a spec folder: a draft shadows its final. */
 export function findContractFile(specDir) {
@@ -34,26 +36,17 @@ function lineAt(text, offset) {
   return line;
 }
 
-/**
- * Every marker in the text, as { reference, partly, line, start }.
- * `partly` is read from the marker's own brackets.
- */
+/** A spec-links reference as a marker: { reference, partly, line, start }. */
+const asMarker = (text) => (found) => ({
+  reference: found.text,
+  partly: found.argument === 'partly',
+  line: lineAt(text, found.start),
+  start: found.start,
+});
+
+/** Every marker in the text. */
 export function readMarkers(text) {
-  const markers = [];
-  const opening = /@spec\(([^()]*)\)/g;
-  for (const match of text.matchAll(opening)) {
-    const partly = PARTLY.test(match[1]);
-    for (const found of findSpecMarkers(match[0])) {
-      const start = match.index + found.start;
-      markers.push({
-        reference: found.text,
-        partly,
-        line: lineAt(text, start),
-        start,
-      });
-    }
-  }
-  return markers;
+  return findSpecMarkers(text).map(asMarker(text));
 }
 
 /**
@@ -166,15 +159,10 @@ function readTypeScriptApi(file, text, ts) {
   // Several statements can share a name (function overloads, a merged
   // interface): they count as one export, from the first one's line.
   const byName = new Map();
-  const claimed = [];
+  const declared = [];
   for (const statement of source.statements) {
     if (ts.isExportDeclaration(statement) || ts.isExportAssignment(statement)) {
       const start = statement.getFullStart();
-      claimed.push([start, statement.getEnd()]);
-      const markers = readMarkers(text.slice(start, statement.getEnd())).map((marker) => ({
-        ...marker,
-        line: lineAt(text, start + marker.start),
-      }));
       const names = ts.isExportAssignment(statement)
         ? ['default']
         : statement.exportClause && ts.isNamedExports(statement.exportClause)
@@ -186,6 +174,7 @@ function readTypeScriptApi(file, text, ts) {
           line: lineAt(text, statement.getStart()),
         });
       }
+      declared.push({ names, from: lineAt(text, statement.getStart()), to: lineAt(text, statement.getEnd()) });
       for (const name of names) {
         if (byName.has(name)) continue;
         byName.set(name, {
@@ -194,7 +183,7 @@ function readTypeScriptApi(file, text, ts) {
           line: lineAt(text, statement.getStart()),
           span: spanOf(statement),
           documented: /\/\*\*[\s\S]*?\*\//.test(text.slice(start, statement.getStart())),
-          markers: markers.map((marker) => ({ ...marker })),
+          markers: [],
           uses: new Set(),
         });
       }
@@ -202,23 +191,17 @@ function readTypeScriptApi(file, text, ts) {
     }
     if (!isExported(statement)) continue;
     const start = statement.getFullStart();
-    const body = text.slice(start, statement.getEnd());
     const docs = ts.getJSDocCommentsAndTags(
       ts.isVariableStatement(statement) ? statement.declarationList.declarations[0] : statement,
     );
     const documented = docs.length > 0 || /\/\*\*[\s\S]*?\*\//.test(text.slice(start, statement.getStart()));
-    const markers = readMarkers(body).map((marker) => ({
-      ...marker,
-      line: lineAt(text, start + marker.start),
-    }));
-    claimed.push([start, statement.getEnd()]);
+    declared.push({ names: namesOf(statement), from: lineAt(text, statement.getStart()), to: lineAt(text, statement.getEnd()) });
     const uses = mentioned(statement);
     for (const name of namesOf(statement)) {
       const existing = byName.get(name);
       if (existing) {
         existing.documented ||= documented;
         existing.span[1] = Math.max(existing.span[1], spanOf(statement)[1]);
-        existing.markers.push(...markers);
         for (const use of uses) existing.uses.add(use);
         continue;
       }
@@ -228,18 +211,29 @@ function readTypeScriptApi(file, text, ts) {
         line: lineAt(text, statement.getStart()),
         span: spanOf(statement),
         documented,
-        markers,
+        markers: [],
         uses: new Set(uses),
       });
     }
   }
+  // Each comment's markers go to the export declared on the line it
+  // annotates; a comment that annotates no export holds stray markers.
+  const strayMarkers = [];
+  for (const comment of findAnnotatedComments(text)) {
+    const markers = comment.references.map(asMarker(text));
+    const at = comment.subject?.line;
+    const owner = at === undefined ? null : declared.find(({ from, to }) => at >= from && at <= to);
+    if (!owner) {
+      strayMarkers.push(...markers);
+      continue;
+    }
+    for (const name of owner.names) byName.get(name)?.markers.push(...markers.map((m) => ({ ...m })));
+  }
   const exports = [...byName.values()].map((entry) => ({
     ...entry,
+    markers: entry.markers.sort((a, b) => a.start - b.start),
     uses: [...entry.uses].filter((name) => name !== entry.name && byName.has(name)),
   }));
-  const strayMarkers = readMarkers(text).filter(
-    (marker) => !claimed.some(([from, to]) => marker.start >= from && marker.start < to),
-  );
   return { file, language: 'typescript', text, exports, strayMarkers, problems };
 }
 
