@@ -27,18 +27,23 @@ In the skill's folder:
 
 ## Outputs
 
-One line per file or format it writes that something else reads, linking
-to its format reference, with the requirements it serves.
+One line per file or format it writes that something else reads:
+- `<name>`: what it is, a link to its format reference at a tag, and
+  @spec(<requirement>)
 
 ## Calls
 
-One line per service operation it calls, with the requirements it serves.
+One line per service operation it calls:
+- `contracts.<callee>.schema.<Query|Mutation>.<operation>`: why
+  @spec(<requirement>)
 
 ## Promises
 
-One line per outcome the person can rely on, with the requirement it
-serves.
+One line per outcome the person can rely on:
+- `<short-name>`: the outcome @spec(<requirement>)
 ```
+
+The first line holds this version's link, above. Every table row and list line is one item, marked the way [script.md](script.md#file) describes, with provenance keys `<section>.<name>`, such as `promises.confirms-title`.
 
 - `references/<format>.md`: one per output format, versioned by tag, linked from `format` fields in the files the skill writes. solution-planner's `solution-spec-format.md` is the model to follow.
 
@@ -52,11 +57,7 @@ Major: renaming the skill, narrowing its description so it no longer triggers wh
 
 ## Checks
 
-The checker doesn't cover skills yet. Until it does, check by hand, beyond the shared checks in SKILL.md:
-
-- Every line in Outputs, Calls and Promises cites a requirement in some slice.
-- Every output links to a format reference at a tag.
-- Every call names an operation that exists in `spec/contracts/`.
+Run `npm ci` once in `scripts/`, then `node <skill>/scripts/check-markdown-contract.mjs <spec folder>` (add `--modify` for a change). Beyond the shared checks in SKILL.md, it checks what it checks for a script (see [script.md](script.md#checks)), and that every output links to a format reference at a tag, every call resolves to an operation in `spec/contracts/`, and `SKILL.md`'s frontmatter has the contract's name and a description.
 
 ## Fake
 

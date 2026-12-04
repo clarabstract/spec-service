@@ -31,14 +31,14 @@ How [SKILL.md](../SKILL.md)'s flow applies to a component of kind `script`. The 
 ## Reads
 
 What it reads besides arguments and environment: files, stdin, services
-(by the operation it calls, from spec/contracts/). One line each, with
-the requirements it serves.
+(by the operation it calls, from spec/contracts/). One line each:
+- `<name>`: what and how @spec(<requirement>)
 
 ## Writes
 
 stdout and stderr (the format, exactly enough to parse if anything
-parses it), files, and services (by operation). One line each, with the
-requirements it serves.
+parses it), files, and services (by operation). One line each:
+- `<name>`: what and how @spec(<requirement>)
 
 ## Exit codes
 
@@ -46,7 +46,9 @@ requirements it serves.
 | --- | --- | --- |
 ```
 
-`Serves` cites requirements as `<solution>:requirements.<group>.<name>`. A section with nothing in it says "None".
+The first line holds this version's link, above. Every table row and list line is one item. A `Serves` cell, or the end of a list line, holds a `@spec(<solution>:requirements.<group>.<name>)` marker for each requirement the item serves, or `@spec(partly: "...")` for one it serves only in part. A list line opens with the item's name in backticks and a colon, such as `` - `stdout`: ``, and may run on over indented lines. A service the script calls is named by its operation as a reference into `spec/contracts/`, such as `` - `contracts.room-booking-service.schema.Mutation.bookRoom`: ``. A section with nothing in it says "None".
+
+Provenance keys are `<section>.<name>`, with the section's heading in lower case and hyphens: `arguments-and-options.--dry-run`, `exit-codes.2`, `writes.stdout`.
 
 ## Step 3: find what the contract needs
 
@@ -60,10 +62,7 @@ Major: removing or renaming an argument, option or variable, making an optional 
 
 ## Checks
 
-The checker doesn't cover scripts yet. Until it does, check by hand, beyond the shared checks in SKILL.md:
-
-- Every row and line in Reads and Writes has a `Serves` entry that names a requirement in some slice.
-- Every service call names an operation that exists in `spec/contracts/`.
+Run `npm ci` once in `scripts/`, then `node <skill>/scripts/check-markdown-contract.mjs <spec folder>` (add `--modify` for a change). Beyond the shared checks in SKILL.md, it checks that every section is there and in order, that every item has a name and a `@spec` marker that resolves to a requirement of this component, that every service operation named resolves in `spec/contracts/`, and that the provenance record names every item, and only items.
 
 ## Fake
 

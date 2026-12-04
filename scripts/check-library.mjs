@@ -26,136 +26,18 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { isMap, isSeq, parseDocument } from 'yaml';
-import { createResolver, pathKey } from 'spec-links';
+import { pathKey } from 'spec-links';
+import { startChecks } from './contract-checks.mjs';
 import { findContractFile, readLibraryApi, traceHelpers } from './library-api.mjs';
 
-const WIDTH = 70;
-const SPEC_FOLDER = 'spec';
-const PLAN_FOLDER = 'plan';
-const FORMAT_LINK =
-  /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+\/blob\/(v\d+(?:\.\d+)*)\/references\/library\.md$/;
-const ORIGINS = ['told', 'built-on', 'own', 'from-solution'];
-const PROVENANCE = path.join('review', 'provenance.yaml');
-
-const findings = [];
-const error = (check, message, file, line) =>
-  findings.push({ check, message, file, line, note: false });
-const note = (check, message, file, line) =>
-  findings.push({ check, message, file, line, note: true });
-const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
-
-function usage(message) {
-  console.error(`check-library: ${message}`);
-  console.error('usage: node check-library.mjs <spec folder> [--modify]');
-  process.exit(2);
-}
-
-const args = process.argv.slice(2);
-const modify = args.includes('--modify');
-const folders = args.filter((arg) => arg !== '--modify');
-if (folders.length !== 1 || folders[0].startsWith('--')) usage('one spec folder is required');
-const specDir = path.resolve(folders[0]);
-if (!fs.existsSync(specDir) || path.basename(specDir) !== SPEC_FOLDER) {
-  usage(`${folders[0]} isn't a folder named ${SPEC_FOLDER}`);
-}
-const packageRoot = path.dirname(specDir);
-const label = (file) => path.relative(packageRoot, file).split(path.sep).join('/');
-const resolver = createResolver();
-const identity = (target) => `${pathKey(target.file)}#${(target.path ?? []).join('.')}`;
-
-// ---------------------------------------------------------------------
-// Slices: each names its solution and only this component, and
-// resolves to itself. Returns the requirements by identity.
-// ---------------------------------------------------------------------
-
-function readSlices() {
-  const planDir = path.join(specDir, PLAN_FOLDER);
-  if (!fs.existsSync(planDir)) usage(`${SPEC_FOLDER}/${PLAN_FOLDER}/ holds no slices`);
-  const required = new Map();
-  let count = 0;
-  for (const name of fs.readdirSync(planDir).sort()) {
-    const dir = path.join(planDir, name);
-    if (name.startsWith('.') || !fs.statSync(dir).isDirectory()) continue;
-    count += 1;
-    const file = path.join(dir, SPEC_FOLDER, 'solution-spec.yaml');
-    if (!fs.existsSync(file)) {
-      error('Slices', `slice ${name} has no ${SPEC_FOLDER}/solution-spec.yaml`, label(dir), 1);
-      continue;
-    }
-    const text = fs.readFileSync(file, 'utf8');
-    const doc = parseDocument(text);
-    if (doc.errors.length) {
-      error('Slices', doc.errors[0].message.split('\n')[0], label(file), 1);
-      continue;
-    }
-    const solution = doc.get('solution');
-    if (solution !== name) {
-      error('Slices', `slice folder ${name} says solution: ${solution}; they must match`, label(file), 1);
-      continue;
-    }
-    const components = doc.get('components');
-    const keys = isMap(components) ? components.items.map((pair) => String(pair.key.value)) : [];
-    if (keys.length !== 1) {
-      error('Slices', `slice ${name} has ${plural(keys.length, 'component')}; it holds only this one`, label(file), 1);
-      continue;
-    }
-    const self = resolver.resolve(`${solution}:solution-spec`, { file: path.join(specDir, 'api') });
-    if (!self.ok || pathKey(self.root) !== pathKey(dir)) {
-      error(
-        'Slices',
-        `${solution} resolves to ${self.ok ? self.root : 'nothing'}, not to its slice; ` +
-          `point spec-locations.yaml at ${label(dir)}`,
-        label(file),
-        1,
-      );
-      continue;
-    }
-    const list = doc.getIn(['components', keys[0], 'requirements'], true);
-    for (const item of isSeq(list) ? list.items : []) {
-      const line = text.slice(0, item.range[0]).split('\n').length;
-      const target = resolver.resolve(String(item.value), { file, line, column: 1 });
-      if (!target.ok) {
-        error('Coverage', `requirement ${item.value} doesn't resolve: ${target.message}`, label(file), line);
-        continue;
-      }
-      required.set(identity(target), {
-        text: `${solution}:${String(item.value)}`,
-        file: label(file),
-        line,
-      });
-    }
-  }
-  if (count === 0) usage(`${SPEC_FOLDER}/${PLAN_FOLDER}/ holds no slices`);
-  return required;
-}
-
-// ---------------------------------------------------------------------
-// The contract
-// ---------------------------------------------------------------------
-
-function checkFormatLink(api, file) {
-  const first = api.text.split(/\r?\n/)[0] ?? '';
-  const url = first.replace(/^\s*(\/\/|<!--|#)?\s*/, '').replace(/\s*-->\s*$/, '');
-  if (!FORMAT_LINK.test(url)) {
-    error('Format link', 'line 1 isn\'t a link to a tagged version of references/library.md', file, 1);
-  }
-}
+const checks = startChecks('check-library');
+const { specDir, label, error, note, extra, usage, folders } = checks;
 
 /** A marker, a URL or a lone reference: wrapping can't shorten it. */
 const exempt = (line) => {
   const content = line.trim().replace(/^(\*|\/\/|-)\s*/, '');
   return /https?:\/\//.test(line) || /^@spec\([^()]*\)$/.test(content) || !/\s/.test(content);
 };
-
-function checkWidth(api, file) {
-  api.text.split(/\r?\n/).forEach((line, index) => {
-    const columns = [...line].length;
-    if (columns > WIDTH && !exempt(line)) {
-      error('Width', `line is ${columns} columns, over ${WIDTH}`, file, index + 1);
-    }
-  });
-}
 
 async function checkTypes(contract, file) {
   const ts = (await import('typescript')).default;
@@ -203,71 +85,6 @@ async function checkTypes(contract, file) {
   }
 }
 
-function checkProvenance(exports, required, neededBy) {
-  const file = path.join(packageRoot, PROVENANCE);
-  const shown = PROVENANCE.split(path.sep).join('/');
-  if (!fs.existsSync(file)) {
-    error('Provenance', `${shown} is missing; it records each export's origin`, shown, 1);
-    return;
-  }
-  const text = fs.readFileSync(file, 'utf8');
-  const doc = parseDocument(text);
-  if (doc.errors.length || (doc.contents && !isMap(doc.contents))) {
-    error('Provenance', `${shown} isn't a mapping of export names`, shown, 1);
-    return;
-  }
-  const lineOf = (node) => text.slice(0, node?.range?.[0] ?? 0).split('\n').length;
-  const names = new Set(exports.map((entry) => entry.name));
-  const exportsByName = new Map(exports.map((entry) => [entry.name, entry]));
-  const recorded = new Set();
-  for (const pair of doc.contents?.items ?? []) {
-    const key = String(pair.key.value);
-    const line = lineOf(pair.key);
-    recorded.add(key);
-    if (!names.has(key)) error('Provenance', `${key} isn't an export of the contract`, shown, line);
-    const entry = pair.value?.toJSON?.() ?? {};
-    if (!ORIGINS.includes(entry.origin)) {
-      error('Provenance', `${key}: origin must be one of ${ORIGINS.join(', ')}`, shown, line);
-      continue;
-    }
-    if (entry.origin === 'told' && !(entry.quote && entry.date)) {
-      error('Provenance', `${key}: told needs the person's quote and the date`, shown, line);
-    }
-    if (entry.origin === 'built-on' && !(entry.on && entry.added)) {
-      error('Provenance', `${key}: built-on needs on (the told entry) and added`, shown, line);
-    }
-    if (entry.origin === 'built-on' && entry.on && !doc.get(entry.on)) {
-      error('Provenance', `${key}: built-on names ${entry.on}, which has no entry`, shown, line);
-    }
-    if (entry.origin === 'from-solution') {
-      const list = Array.isArray(entry.requirements) ? entry.requirements : [];
-      if (!list.length) {
-        error('Provenance', `${key}: from-solution lists its requirements`, shown, line);
-      }
-      for (const reference of list) {
-        const target = resolver.resolve(String(reference), { file });
-        if (!target.ok || !required.has(identity(target))) {
-          error('Provenance', `${key}: ${reference} isn't a requirement in any slice`, shown, line);
-          continue;
-        }
-        const own = exportsByName.get(key)?.markers ?? [];
-        const marked = own.some((marker) => {
-          const at = resolver.resolve(marker.reference, { file: contractFile, line: marker.line, column: 1 });
-          return at.ok && identity(at) === identity(target);
-        });
-        if (!marked && own.length) {
-          error('Provenance', `${key}: ${reference} isn't one of the export's @spec markers`, shown, line);
-        }
-      }
-    }
-  }
-  for (const entry of exports) {
-    if (!recorded.has(entry.name) && !(entry.markers.length === 0 && neededBy.has(entry.name))) {
-      error('Provenance', `export ${entry.name} has no entry`, shown, 1);
-    }
-  }
-}
-
 // ---------------------------------------------------------------------
 // Main
 // ---------------------------------------------------------------------
@@ -275,71 +92,29 @@ function checkProvenance(exports, required, neededBy) {
 const contract = findContractFile(specDir);
 if (!contract) usage(`${folders[0]} holds no api.d.ts or api.md, nor a draft of one`);
 const file = label(contract);
-const contractFile = contract;
 const api = await readLibraryApi(contract);
 
-const findingsDir = path.join(packageRoot, 'findings');
-if (fs.existsSync(findingsDir)) {
-  for (const name of fs.readdirSync(findingsDir).sort()) {
-    error('Findings', `findings/${name} is open, so the component isn't ready to spec`, `findings/${name}`, 1);
-  }
-}
-
-const required = readSlices();
-checkFormatLink(api, file);
+checks.checkFindings();
+const required = checks.readSlices();
+checks.checkFormatLink(api.text, file, 'library.md');
 for (const problem of api.problems) error('Parses', problem.message, file, problem.line);
 if (api.language === 'typescript' && api.problems.length === 0) await checkTypes(contract, file);
-checkWidth(api, file);
+checks.checkWidth(api.text, file, exempt);
 
 for (const marker of api.strayMarkers) {
   error('References', `@spec(${marker.reference}) isn't on an export`, file, marker.line);
 }
-
-const served = new Map();
 for (const entry of api.exports) {
   if (!entry.documented) error('Documented', `export ${entry.name} has no doc comment`, file, entry.line);
-  for (const marker of entry.markers) {
-    const target = resolver.resolve(marker.reference, { file: contract, line: marker.line, column: 1 });
-    if (!target.ok) {
-      error('References', `${marker.reference} doesn't resolve: ${target.message}`, file, marker.line);
-      continue;
-    }
-    const id = identity(target);
-    if (!required.has(id)) {
-      const message = `${marker.reference} isn't a requirement of this component in any slice`;
-      if (modify) note('Nothing extra', `${message}; kept as a note under --modify`, file, marker.line);
-      else error('Nothing extra', message, file, marker.line);
-      continue;
-    }
-    if (!served.has(id)) served.set(id, { fully: false });
-    if (!marker.partly) served.get(id).fully = true;
-  }
 }
-
-for (const [id, requirement] of required) {
-  if (!served.has(id)) {
-    error('Coverage', `requirement ${requirement.text} isn't served by any export`, requirement.file, requirement.line);
-  } else if (!served.get(id).fully) {
-    note('Coverage', `requirement ${requirement.text} is only partly served here`, requirement.file, requirement.line);
-  }
-}
+checks.checkMarkers(api.exports, required, contract, 'export');
 
 const neededBy = traceHelpers(api.exports);
 for (const entry of api.exports) {
   if (entry.markers.length || neededBy.has(entry.name)) continue;
-  const message = `export ${entry.name} serves no requirement and no cited export needs it`;
-  if (modify) note('Nothing extra', `${message}; kept as a note under --modify`, file, entry.line);
-  else error('Nothing extra', message, file, entry.line);
+  extra(`export ${entry.name} serves no requirement and no cited export needs it`, file, entry.line);
 }
+const helpers = new Set(api.exports.filter((entry) => !entry.markers.length && neededBy.has(entry.name)).map((entry) => entry.name));
+checks.checkProvenance(api.exports, required, contract, 'export', helpers);
 
-checkProvenance(api.exports, required, neededBy);
-
-if (path.basename(contract).includes('.draft.')) note('Drafts', `${file} is a draft`, file, 1);
-
-const errors = findings.filter((finding) => !finding.note);
-const notes = findings.filter((finding) => finding.note);
-for (const finding of [...errors, ...notes]) {
-  console.log(`${finding.check}: ${finding.message} (${finding.file}:${finding.line})`);
-}
-console.log(`check-library: ${plural(errors.length, 'error')}, ${plural(notes.length, 'note')}`);
-process.exit(errors.length ? 1 : 0);
+checks.finish(contract);
