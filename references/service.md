@@ -63,7 +63,7 @@ The five sensitivity levels and what the framework does with each are in the ent
 
 ## Provenance
 
-Keys in the [provenance record](../SKILL.md#provenance-record) are the references the items are written with: an entity, scalar or value type (`entities.booking`), one of its rules, lifecycles or definitions (`entities.booking.rules.no-overlap`), and an operation or error type in the schema (`schema.Mutation.bookRoom`). The checker doesn't read the record yet.
+Keys in the [provenance record](../SKILL.md#provenance-record) are the references the items are written with: an entity, scalar or value type (`entities.booking`), one of its rules, lifecycles or definitions (`entities.booking.rules.no-overlap`), and an operation or error type in the schema (`schema.Mutation.bookRoom`). The checker checks that every entity, scalar, value type and operation has an entry, that every other key names something in the spec, and that each entry is well formed.
 
 ## Breaking changes
 

@@ -11,7 +11,7 @@ Use the language's own declaration form where it has one, so tools can read it a
 - **TypeScript or JavaScript:** `spec/api.d.ts`. One declaration per export, each with a doc comment.
 - **Anything else:** `spec/api.md`, with one `## <export>` section per export: its signature in the language's syntax, then the same tags as below, written as a list.
 
-The first line is a comment holding this version's link, above. Drafts are `api.draft.d.ts` or `api.draft.md`.
+The first line is a comment holding this version's link, above. Keep the contract in one file however large it gets: it's reviewed one export at a time, through the derived export list and the review page, never read top to bottom. Drafts are `api.draft.d.ts` or `api.draft.md`.
 
 The contract is annotated in place. Nothing else lists the exports or the requirements they serve: `scripts/list-exports.mjs` derives that list from the contract whenever someone needs it, and `--json` gives it to tools such as a review viewer.
 

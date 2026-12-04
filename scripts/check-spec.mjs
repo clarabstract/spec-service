@@ -1765,6 +1765,7 @@ function checkGraphql(specDir, referenceBytes, { pageNames, inputNames }) {
   let schema;
   try {
     schema = buildASTSchema(ast, { assumeValidSDL: true });
+    builtSchema = schema;
   } catch (cause) {
     error('Valid GraphQL', cause.message, schemaFile, 1);
     return false;
@@ -2538,6 +2539,77 @@ function checkCoverage(options, solutions, schemaBuilt) {
   }
 }
 
+// The provenance record, review/provenance.yaml at the package root:
+// every entity, scalar, value type and operation has an entry saying
+// where it came from; any other key names something in the spec; each
+// entry is well formed. See SKILL.md, "Provenance record".
+const PROVENANCE_FILE = 'review/provenance.yaml';
+const ORIGINS = ['told', 'built-on', 'own', 'from-solution'];
+let builtSchema = null;
+
+function checkProvenance(solutions) {
+  const absolute = path.join(ownRoot, ...PROVENANCE_FILE.split('/'));
+  if (!fs.existsSync(absolute)) {
+    error('Provenance', `${PROVENANCE_FILE} is missing; it records where each item came from`, PROVENANCE_FILE, 1);
+    return;
+  }
+  const text = readText(absolute, PROVENANCE_FILE);
+  const doc = parseDocument(text);
+  if (doc.errors.length > 0 || (doc.contents && !isMap(doc.contents))) {
+    error('Provenance', `${PROVENANCE_FILE} isn't a mapping of item references`, PROVENANCE_FILE, 1);
+    return;
+  }
+  const lineOfNode = (node) => text.slice(0, node?.range?.[0] ?? 0).split('\n').length;
+  const items = [
+    ...[...entities.keys()].map((name) => `entities.${name}`),
+    ...[...scalars.keys()].map((name) => `scalars.${name}`),
+    ...[...valueTypes.keys()].map((name) => `value-types.${name}`),
+  ];
+  for (const root of [builtSchema?.getQueryType(), builtSchema?.getMutationType()]) {
+    for (const field of Object.keys(root?.getFields() ?? {})) {
+      items.push(`${SCHEMA_BASE}.${root.name}.${field}`);
+    }
+  }
+  const from = { file: path.join(specFolder, 'provenance') };
+  const recorded = new Set();
+  for (const pair of doc.contents?.items ?? []) {
+    const key = String(pair.key?.value);
+    const line = lineOfNode(pair.key);
+    recorded.add(key);
+    if (!items.includes(key) && !resolver.resolve(key, from).ok) {
+      error('Provenance', `${key} names nothing in the spec`, PROVENANCE_FILE, line);
+    }
+    const entry = pair.value?.toJSON?.() ?? {};
+    if (!ORIGINS.includes(entry.origin)) {
+      error('Provenance', `${key}: origin must be one of ${ORIGINS.join(', ')}`, PROVENANCE_FILE, line);
+      continue;
+    }
+    if (entry.origin === 'told' && !(entry.quote && entry.date)) {
+      error('Provenance', `${key}: told needs the person's quote and the date`, PROVENANCE_FILE, line);
+    }
+    if (entry.origin === 'built-on' && !(entry.on && entry.added)) {
+      error('Provenance', `${key}: built-on needs on (the told entry) and added`, PROVENANCE_FILE, line);
+    }
+    if (entry.origin === 'built-on' && entry.on && !doc.get(entry.on)) {
+      error('Provenance', `${key}: built-on names ${entry.on}, which has no entry`, PROVENANCE_FILE, line);
+    }
+    if (entry.origin !== 'from-solution') continue;
+    const list = Array.isArray(entry.requirements) ? entry.requirements : [];
+    if (list.length === 0) {
+      error('Provenance', `${key}: from-solution lists its requirements`, PROVENANCE_FILE, line);
+    }
+    for (const reference of list) {
+      const resolved = resolveReference(String(reference), from);
+      if (resolved.kind !== 'requirement' || (solutions && !solutions.required.has(resolved.id))) {
+        error('Provenance', `${key}: ${reference} isn't a requirement on this component`, PROVENANCE_FILE, line);
+      }
+    }
+  }
+  for (const item of items) {
+    if (!recorded.has(item)) error('Provenance', `${item} has no entry`, PROVENANCE_FILE, 1);
+  }
+}
+
 // Today as YYYY-MM-DD in local time, for the review-by comparison.
 function today() {
   const now = new Date();
@@ -2712,6 +2784,7 @@ function main() {
   const schemaBuilt = checkGraphql(specDir, referenceBytes, generatedNames);
   checkCoverage(options, solutions, schemaBuilt);
   checkModelCalls();
+  checkProvenance(solutions);
 
   if (drafts.length > 0) {
     const firstDraft = drafts[0].split(' ')[0];

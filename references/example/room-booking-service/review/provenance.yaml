@@ -1,0 +1,37 @@
+# Where each item of the spec came from. See SKILL.md, "Provenance record".
+entities.booking:
+  origin: from-solution
+  requirements:
+    - room-booking:requirements.book.no-overlap
+entities.room:
+  origin: from-solution
+  requirements:
+    - room-booking:requirements.rooms.manage
+scalars.room-code:
+  origin: own
+schema.Query.freeRooms:
+  origin: from-solution
+  requirements:
+    - room-booking:requirements.view.free-rooms
+schema.Query.bookings:
+  origin: own
+schema.Mutation.addRoom:
+  origin: from-solution
+  requirements:
+    - room-booking:requirements.rooms.manage
+schema.Mutation.removeRoom:
+  origin: from-solution
+  requirements:
+    - room-booking:requirements.rooms.manage
+schema.Mutation.holdRoom:
+  origin: told
+  quote: "hold the room first, confirm later"
+  date: 2026-11-09
+schema.Mutation.confirmBooking:
+  origin: built-on
+  on: schema.Mutation.holdRoom
+  added: a held booking is confirmed by the same caller
+schema.Mutation.cancelBooking:
+  origin: from-solution
+  requirements:
+    - room-booking:requirements.cancel.until-start
