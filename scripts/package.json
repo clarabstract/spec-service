@@ -2,11 +2,15 @@
   "name": "spec-service-checker",
   "private": true,
   "type": "module",
-  "description": "Checks a service spec folder (entity, scalar and value type YAML plus the GraphQL schema) against the spec-service formats.",
+  "description": "Checks a component spec folder against the spec-component formats, and serves its review page.",
   "dependencies": {
     "graphql": "^16.9",
+    "review-viewer": "github:clarabstract/review-viewer#v0.2.0",
     "spec-links": "github:clarabstract/spec-links#v0.1",
     "typescript": "^5.9.3",
     "yaml": "^2.6"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
   }
 }

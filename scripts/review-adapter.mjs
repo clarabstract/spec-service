@@ -1,0 +1,49 @@
+// spec-component's adapter for the review viewer (the review-viewer
+// package): a component's contract as a review page. The page lists the
+// choices the spec agent made itself (from review/provenance.yaml) for the
+// reviewer to accept or overrule, what the contract offers and which
+// requirements each part serves, and, for a service, one state diagram per
+// entity lifecycle. It reads only the package folder: never a solution's
+// requirement cases.
+
+import { existsSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { docAdapter } from 'review-viewer/review-doc.mjs';
+import { folderReader } from 'review-viewer/readers.mjs';
+import { contractDoc } from './review-doc.mjs';
+import { SpecLoadError, contractFiles, loadContract } from './review-model.mjs';
+
+const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const fwd = (p) => p.replace(/\\/g, '/');
+const STATE = /^(spec\/|review\/provenance\.yaml$|spec-locations\.yaml$|package\.json$)/;
+
+export default docAdapter({
+  name: 'spec-component',
+  folderLabel: 'package folder',
+  url: import.meta.url,
+  cli: fileURLToPath(new URL('./review-server.mjs', import.meta.url)),
+  words: { agent: 'spec agent', work: 'contract' },
+
+  check: (dir) => (existsSync(path.join(dir, 'spec')) ? null : `${dir} has no spec/ folder`),
+
+  files: {
+    watch: ['spec/**', 'review/provenance.yaml', 'spec-locations.yaml', 'package.json'],
+    state: (rel) => STATE.test(rel),
+    snapshot: (reader) => contractFiles(reader),
+    // drafts are what is under review, not a state to compare against
+    drafts: () => [],
+  },
+
+  load: (dir, reader = folderReader(dir)) => loadContract(dir, reader),
+  isLoadError: (e) => e instanceof SpecLoadError,
+  doc: contractDoc,
+  codeFiles: [new URL('./review-doc.mjs', import.meta.url), new URL('./review-model.mjs', import.meta.url), new URL('./lifecycle-diagram.mjs', import.meta.url), new URL('./library-api.mjs', import.meta.url)],
+
+  answerer: {
+    readFirst: (dir) => `You are a new session and know only what is on disk. Before answering, read the contract in ${fwd(path.join(dir, 'spec'))} (drafts shadow their finals), the provenance record ${fwd(path.join(dir, 'review', 'provenance.yaml'))}, and ${fwd(path.join(SKILL_DIR, 'SKILL.md'))} with the reference for the component's kind in ${fwd(path.join(SKILL_DIR, 'references'))}.`,
+    readable: (dir) => [dir, SKILL_DIR],
+    held: (copy) => `The spec agent is revising the contract right now, so the files in spec/ may be half-edited. The reviewer sees the version from before the revision, and asks about that one. It is copied, with the same layout, to ${copy}: read the contract and the provenance record from there instead, and answer about that version. If the question touches something the revision may change, say so briefly.`,
+    unfinished: "The spec agent's last revision of the contract didn't finish cleanly, so the files may be half-edited. If something in them looks inconsistent, say so rather than explaining it away.",
+  },
+});

@@ -59,13 +59,27 @@ export function readMarkers(text) {
 /**
  * Reads a contract. Returns { file, language, text, exports,
  * strayMarkers, problems }, where each export is { name, kind, line,
- * documented, markers, uses } and `uses` lists the names its
+ * span, documented, markers, uses }, `span` being the first and last
+ * lines of its declaration with its doc comment, and `uses` lists the names its
  * declaration mentions, so a helper type can be traced to the exports
  * that need it.
  */
 export async function readLibraryApi(file) {
-  const text = withoutByteOrderMark(fs.readFileSync(file, 'utf8'));
-  return file.endsWith('.md') ? readMarkdownApi(file, text) : readTypeScriptApi(file, text);
+  const text = fs.readFileSync(file, 'utf8');
+  const ts = file.endsWith('.md') ? null : (await import('typescript')).default;
+  return parseLibraryApi(file, text, ts);
+}
+
+/**
+ * The same from a contract's text, without reading the disk: `ts` is the
+ * TypeScript compiler module, needed for a .d.ts contract only. For a
+ * caller that reads files another way, such as the review adapter.
+ */
+export function parseLibraryApi(file, text, ts = null) {
+  text = withoutByteOrderMark(text);
+  if (file.endsWith('.md')) return readMarkdownApi(file, text);
+  if (!ts) throw new Error('parseLibraryApi needs the TypeScript compiler for a .d.ts contract');
+  return readTypeScriptApi(file, text, ts);
 }
 
 function readMarkdownApi(file, text) {
@@ -79,6 +93,7 @@ function readMarkdownApi(file, text) {
       name: heading[1].trim(),
       kind: 'section',
       line: lineAt(text, start),
+      span: [lineAt(text, start), lineAt(text, end) - (end < text.length ? 1 : 0)],
       documented: body.split('\n').slice(1).some((line) => line.trim() !== ''),
       markers: readMarkers(body).map((marker) => ({
         ...marker,
@@ -92,8 +107,7 @@ function readMarkdownApi(file, text) {
   return { file, language: 'markdown', text, exports, strayMarkers, problems: [] };
 }
 
-async function readTypeScriptApi(file, text) {
-  const ts = (await import('typescript')).default;
+function readTypeScriptApi(file, text, ts) {
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   const problems = source.parseDiagnostics.map((diagnostic) => ({
     message: ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n'),
@@ -140,6 +154,15 @@ async function readTypeScriptApi(file, text) {
     return names;
   };
 
+  // The lines a statement takes, from its doc comment (not the blank
+  // lines before it) to its end.
+  const spanOf = (statement) => {
+    const from = statement.getFullStart();
+    const trivia = text.slice(from, statement.getStart());
+    const comment = trivia.indexOf('/**');
+    return [lineAt(text, comment >= 0 ? from + comment : statement.getStart()), lineAt(text, statement.getEnd())];
+  };
+
   // Several statements can share a name (function overloads, a merged
   // interface): they count as one export, from the first one's line.
   const byName = new Map();
@@ -169,6 +192,7 @@ async function readTypeScriptApi(file, text) {
           name,
           kind: ts.isExportAssignment(statement) ? 'default' : 're-export',
           line: lineAt(text, statement.getStart()),
+          span: spanOf(statement),
           documented: /\/\*\*[\s\S]*?\*\//.test(text.slice(start, statement.getStart())),
           markers: markers.map((marker) => ({ ...marker })),
           uses: new Set(),
@@ -193,6 +217,7 @@ async function readTypeScriptApi(file, text) {
       const existing = byName.get(name);
       if (existing) {
         existing.documented ||= documented;
+        existing.span[1] = Math.max(existing.span[1], spanOf(statement)[1]);
         existing.markers.push(...markers);
         for (const use of uses) existing.uses.add(use);
         continue;
@@ -201,6 +226,7 @@ async function readTypeScriptApi(file, text) {
         name,
         kind: kindOf(statement),
         line: lineAt(text, statement.getStart()),
+        span: spanOf(statement),
         documented,
         markers,
         uses: new Set(uses),

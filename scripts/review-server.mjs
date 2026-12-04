@@ -1,0 +1,22 @@
+#!/usr/bin/env node
+// A component contract's review server: the review viewer's server (the
+// review-viewer package) with spec-component's adapter (review-adapter.mjs).
+//
+//   node review-server.mjs <package folder> [--port n] [--allow-host <hostname>]... [--wake-command "<command line>"]
+//   node review-server.mjs watch <package folder>
+//   node review-server.mjs reply <package folder> <id> (--text "..." | --file <path>)
+//   node review-server.mjs outcome <package folder> (--note <key> | --on <reference> | --at <address>) (--text "..." | --file <path>)
+//   node review-server.mjs revising <package folder> [--minutes n]
+//   node review-server.mjs revised <package folder>
+//
+// The reviewer's answers and questions go in <package>/review/answers.yaml
+// and questions.yaml. How the server behaves is in review-viewer's
+// docs/server.md.
+
+import { pathToFileURL } from 'node:url';
+import { runCli } from 'review-viewer/review-server.mjs';
+import adapter from './review-adapter.mjs';
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
+  runCli(process.argv, { adapter }).then((code) => { if (code !== null) process.exitCode = code; });
+}
