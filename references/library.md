@@ -64,7 +64,7 @@ Run `npm ci` once in `scripts/`, then `node <skill>/scripts/check-library.mjs <s
 
 Coverage reports a requirement that's only ever served `partly` as a note, so the summary can say who serves the rest.
 
-By hand: for a change, a declaration diff (such as API Extractor's report) agrees with your breaking verdict.
+For a change: `scripts/breaking-changes.mjs` agrees with your breaking verdict, and you've decided each `CHECK` line it prints.
 
 ## Fake
 

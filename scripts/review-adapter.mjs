@@ -14,6 +14,7 @@ import { docAdapter } from 'review-viewer/review-doc.mjs';
 import { folderReader } from 'review-viewer/readers.mjs';
 import { contractDoc } from './review-doc.mjs';
 import { SpecLoadError, contractFiles, loadContract } from './review-model.mjs';
+import { classifyChanges } from './breaking-changes.mjs';
 
 const SKILL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKILLS_DIR = path.resolve(SKILL_DIR, '..');
@@ -46,7 +47,9 @@ export default docAdapter({
   load: (dir, reader = folderReader(dir)) => loadContract(dir, reader),
   isLoadError: (e) => e instanceof SpecLoadError,
   doc: contractDoc,
-  codeFiles: [new URL('./review-doc.mjs', import.meta.url), new URL('./review-model.mjs', import.meta.url), new URL('./lifecycle-diagram.mjs', import.meta.url), new URL('./library-api.mjs', import.meta.url)],
+  // breaking-change verdicts in the "what changed" view (breaking-changes.mjs)
+  classify: (oldReader, newReader, dir) => classifyChanges(oldReader, newReader, dir).changes,
+  codeFiles: [new URL('./review-doc.mjs', import.meta.url), new URL('./review-model.mjs', import.meta.url), new URL('./lifecycle-diagram.mjs', import.meta.url), new URL('./library-api.mjs', import.meta.url), new URL('./breaking-changes.mjs', import.meta.url)],
 
   answerer: {
     readFirst: (dir) => `You are a new session and know only what is on disk. Before answering, read the contract in ${fwd(path.join(dir, 'spec'))} (drafts shadow their finals), the provenance record ${fwd(path.join(dir, 'review', 'provenance.yaml'))}, and ${fwd(path.join(SKILL_DIR, 'SKILL.md'))} with the reference for the component's kind in ${fwd(path.join(SKILL_DIR, 'references'))}.`,
