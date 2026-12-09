@@ -2,7 +2,7 @@
 
 An entity spec is a YAML file describing one business concept a service owns: what makes one record distinct from another, what a record holds, the states it moves through and the rules that hold over it, all in business terms. Each entity has a file of its own at `spec/entities/<entity>.yaml` in the service's repo. A scalar, a named kind of value with rules of its own, has one at `spec/scalars/<scalar>.yaml`, and a value type, a compound value such as money or an address, has one at `spec/value-types/<value-type>.yaml`, both in the same format. The service's operations aren't here: they're in `spec/schema.graphql` beside these files, which follows the [operation spec format](operation-spec-format.md) and points into them by reference. The GraphQL types and the Postgres tables are generated from these files, so a field here is a decision, not documentation. If you've found one in a repo, it records what was approved about that entity before the service was built. While a file is still being reviewed it's named with `.draft` before its extension, `booking.draft.yaml`; the checker checks a draft in place of a final file of the same name, and the files are renamed once approved.
 
-**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md`
+**This version's link:** `https://github.com/clarabstract/spec-component/blob/v0.2/references/entity-spec-format.md`
 
 Every entity, scalar and value type file links to this version in its `format` field and stays pinned to it. A change to the format gets a new tag.
 
@@ -240,7 +240,7 @@ A property with `set-by: ai` is filled by a model the service calls itself, so i
 `spec/entities/booking.yaml` from the example service, which keeps bookings of an office's meeting rooms. The rest of that service is in [example/room-booking-service](example/room-booking-service); its `room.yaml` shows `boundary`, a `definitions` section, a scalar-typed property and a scalar of another package. Beside it are the solution it serves, [example/room-booking](example/room-booking), the package it takes a scalar from, [example/contact-formats](example/contact-formats), and the `spec-locations.yaml` that says where both are.
 
 ```yaml
-format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-component/blob/v0.2/references/entity-spec-format.md
 entity: booking
 description: >
   A room held for one span of time by a member of staff. A booking
@@ -331,7 +331,7 @@ A scalar is a named kind of value with rules of its own, which every property of
 `spec/scalars/room-code.yaml` from the same service.
 
 ```yaml
-format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-component/blob/v0.2/references/entity-spec-format.md
 scalar: room-code
 base: short-text
 description: >
@@ -360,7 +360,7 @@ A value type is a compound value with parts, such as money or an address, define
 An illustration of the shape, not from the example service, which needs no value type:
 
 ```yaml
-format: https://github.com/clarabstract/spec-service/blob/v0.2/references/entity-spec-format.md
+format: https://github.com/clarabstract/spec-component/blob/v0.2/references/entity-spec-format.md
 value-type: money
 description: >
   An amount in one currency, as it appears on a price or a bill.

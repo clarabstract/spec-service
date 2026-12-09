@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Checks a service spec folder: the entity, scalar and value-type YAML
-// files and the GraphQL schema, against the spec-service formats.
+// files and the GraphQL schema, against the spec-component formats.
 //
 // Usage:
 //   node check-spec.mjs <spec folder> [--slices] [--component <reference>]...

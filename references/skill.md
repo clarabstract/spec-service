@@ -1,6 +1,6 @@
 # Skill contracts
 
-**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.3/references/skill.md`
+**This version's link:** `https://github.com/clarabstract/spec-component/blob/v0.3/references/skill.md`
 
 How [SKILL.md](../SKILL.md)'s flow applies to a component of kind `skill`. A skill's procedure isn't a contract: it can be rewritten freely as long as the skill keeps its promises. What others depend on is narrower:
 

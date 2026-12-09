@@ -1,5 +1,5 @@
 {
-  "name": "spec-service-checker",
+  "name": "spec-component-checker",
   "private": true,
   "type": "module",
   "description": "Checks a component spec folder against the spec-component formats, and serves its review page.",

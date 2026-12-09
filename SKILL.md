@@ -1,6 +1,6 @@
 ---
 name: spec-component
-description: Writes or changes the contract of one component (a service's entity specs and GraphQL schema, a library's public API, a script's CLI usage, or a skill's invocation and output formats) from the requirements the solutions using it hand over, complete enough that callers can be tested against a fake built from it alone. Use when someone asks to spec a component, service, library, script or skill, write its contract, schema or API, update an existing component's spec for a modify, or says "spec-component", "spec-service" or "run the spec stage". It's the stage after the solution planner and before building.
+description: Writes or changes the contract of one component (a service's entity specs and GraphQL schema, a library's public API, a script's CLI usage, or a skill's invocation and output formats) from the requirements the solutions using it hand over, complete enough that callers can be tested against a fake built from it alone. Use when someone asks to spec a component, service, library, script or skill, write its contract, schema or API, update an existing component's spec for a modify, or says "spec-component" or "run the spec stage". It's the stage after the solution planner and before building.
 compatibility: Requires Node.js 20 or later for the check script.
 ---
 

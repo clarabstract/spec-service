@@ -1,6 +1,6 @@
 # Library contracts
 
-**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.3/references/library.md`
+**This version's link:** `https://github.com/clarabstract/spec-component/blob/v0.3/references/library.md`
 
 How [SKILL.md](../SKILL.md)'s flow applies to a component of kind `library`. The contract is the library's public API: every export a caller can use, its types, what it does, and how it fails. How it's implemented isn't part of it.
 

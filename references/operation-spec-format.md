@@ -2,12 +2,12 @@
 
 An operation spec is a GraphQL schema holding a service's contract: the operations it offers, the types they take and return, which roles may call each one, and which parts of the entity specs each one acts on. It's named `schema.graphql` and lives in the service's `spec/` folder beside `framework.graphql`, `entities/`, `scalars/` and `value-types/`. There is no separate service-level file: the service's purpose and boundaries are the description of the `schema` definition. If you've found one in a repo, it's the contract a person approved, and a mock built from it can stand in for the service in its callers' tests. While it's still being reviewed it's named `schema.draft.graphql`; the checker checks the draft in place of a final `schema.graphql` beside it, and the draft is renamed once approved.
 
-**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.2/references/operation-spec-format.md`
+**This version's link:** `https://github.com/clarabstract/spec-component/blob/v0.2/references/operation-spec-format.md`
 
 **First line of every schema:** a comment naming the version of this reference the schema was written against. Tools read it from the raw file, never from a printed schema, because `printSchema` drops comments.
 
 ```graphql
-# format: https://github.com/clarabstract/spec-service/blob/v0.2/references/operation-spec-format.md
+# format: https://github.com/clarabstract/spec-component/blob/v0.2/references/operation-spec-format.md
 ```
 
 Keep every line within 70 columns, except that URL and a reference too long to fit on a line of its own. When a field's directives don't fit on its line, write them one per line, indented under the field; long argument lists and `@spec` list literals wrap the same way.
@@ -165,7 +165,7 @@ Scopes aren't declared: the framework derives read versus write from `Query` ver
 A fragment of the example schema: the schema definition, the roles, and one mutation with its payload, union and errors. `Query`, `Room`, `Booking`, `RoomCode` and the other operations are in [the full example](example/room-booking-service/spec/schema.graphql).
 
 ```graphql
-# format: https://github.com/clarabstract/spec-service/blob/v0.2/references/operation-spec-format.md
+# format: https://github.com/clarabstract/spec-component/blob/v0.2/references/operation-spec-format.md
 
 """
 Keeps bookings of the office's meeting rooms. It does not send

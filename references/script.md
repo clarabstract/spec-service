@@ -1,6 +1,6 @@
 # Script contracts
 
-**This version's link:** `https://github.com/clarabstract/spec-service/blob/v0.3/references/script.md`
+**This version's link:** `https://github.com/clarabstract/spec-component/blob/v0.3/references/script.md`
 
 How [SKILL.md](../SKILL.md)'s flow applies to a component of kind `script`. The contract is how the script is run and what it does to the world: its command line, what it reads, what it writes, and how it ends. Nothing about how it's written.
 
