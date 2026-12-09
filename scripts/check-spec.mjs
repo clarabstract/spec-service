@@ -2544,7 +2544,7 @@ function checkCoverage(options, solutions, schemaBuilt) {
 // where it came from; any other key names something in the spec; each
 // entry is well formed. See SKILL.md, "Provenance record".
 const PROVENANCE_FILE = 'review/provenance.yaml';
-const ORIGINS = ['told', 'built-on', 'own', 'from-solution'];
+const ORIGINS = ['told', 'built-on', 'own', 'from-solution', 'specialist'];
 let builtSchema = null;
 
 function checkProvenance(solutions) {

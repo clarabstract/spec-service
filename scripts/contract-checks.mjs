@@ -12,7 +12,7 @@ import { createResolver, pathKey } from 'spec-links';
 export const WIDTH = 70;
 const SPEC_FOLDER = 'spec';
 const PLAN_FOLDER = 'plan';
-const ORIGINS = ['told', 'built-on', 'own', 'from-solution'];
+const ORIGINS = ['told', 'built-on', 'own', 'from-solution', 'specialist'];
 const PROVENANCE = path.join('review', 'provenance.yaml');
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
